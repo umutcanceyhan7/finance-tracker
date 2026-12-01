@@ -92,10 +92,96 @@
     h = ((h % 360) + 360) % 360; s = Math.max(0, Math.min(100, s)); l = Math.max(0, Math.min(100, l));
     return 'hsla(' + h.toFixed(1) + ',' + s.toFixed(1) + '%,' + l.toFixed(1) + '%,' + (a == null ? 1 : a) + ')';
   }
-  /* j-th of n merchants: spread hue ±32° around the category hue, step lightness in three bands */
+  /* j-th of n merchants: spread hue ±48° around the category hue, step lightness in three bands */
   function shade(base, j, n) {
     var t = n > 1 ? j / (n - 1) - 0.5 : 0;
-    return { h: base[0] + t * 64, s: Math.max(base[1], 62) + (j % 2 ? -8 : 6), l: Math.min(68, Math.max(42, base[2])) + [6, -6, 0][j % 3] };
+    return { h: base[0] + t * 96, s: Math.max(base[1], 62) + (j % 2 ? -10 : 8), l: Math.min(66, Math.max(44, base[2])) + [8, -8, 0][j % 3] };
+  }
+
+  /* ---------- zoom navigation: #panel/<category> ---------- */
+  var ZNONE = '_';
+  function zoomFromHash(NONE) { var m = /^#panel\/(.+)$/.exec(location.hash); if (!m) return null; var v = decodeURIComponent(m[1]); return v === ZNONE ? NONE : v; }
+  function goIn(c, NONE) { P.pushed = true; P.merchant = null; location.hash = 'panel/' + encodeURIComponent(c === NONE ? ZNONE : c); window.scrollTo(0, 0); }
+  function goBack() {
+    var FT = window.FT; P.backFrom = FT ? zoomFromHash(FT.NONE) : null; P.merchant = null;
+    if (P.pushed) { P.pushed = false; history.back(); } else location.hash = 'panel';
+  }
+  function reduced() { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
+  function animateViewBox(svg, from, to, ms, done) {
+    if (reduced()) { svg.setAttribute('viewBox', to.join(' ')); if (done) done(); return; }
+    var t0 = null;
+    function step(t) {
+      if (t0 === null) t0 = t;
+      var k = Math.min(1, (t - t0) / ms), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+      svg.setAttribute('viewBox', from.map(function (v, i) { return v + (to[i] - v) * e; }).join(' '));
+      if (k < 1) requestAnimationFrame(step); else if (done) done();
+    }
+    requestAnimationFrame(step);
+  }
+  document.addEventListener('keydown', function (e) {
+    if (!/^#panel\//.test(location.hash) || e.defaultPrevented) return;
+    if (e.key !== 'Backspace' && e.key !== 'Escape') return;
+    var t = e.target, tag = t && t.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+    var veil = document.getElementById('veil'); if (veil && !veil.hidden) return;
+    e.preventDefault(); goBack();
+  });
+
+  /* merchants of one category, biggest first (same order the bubbles use for shades) */
+  function merchantsOf(FT, agg, c) {
+    var byM = {};
+    agg.tx.forEach(function (o) { if (o.c !== c || o.t.a <= 0) return; var n = FT.labelOf(o.t); (byM[n] = byM[n] || []).push(o); });
+    return Object.keys(byM).map(function (n) { var l = byM[n]; return { name: n, list: l, count: l.length, sum: l.reduce(function (a, o) { return a + o.t.a; }, 0) }; })
+      .sort(function (a, b) { return b.sum - a.sum; });
+  }
+
+  /* Zoomed view of one category: merchants (with names) > transactions */
+  function zoomBubbles(FT, agg, c, rerender) {
+    var svg = s('svg', { role: 'img', class: 'pn-zoomin', 'aria-label': nameFor(FT, c) + ' işyerleri' });
+    var ms = merchantsOf(FT, agg, c);
+    if (!ms.length || !window.d3) return svg;
+    var SIZE = 1000, base = toHsl(colorFor(FT, c));
+    var root = window.d3.hierarchy({ children: ms.map(function (m, j) {
+      return { m: m, j: j, children: m.count > 1 ? m.list.map(function (o) { return { o: o, value: o.t.a }; }) : null, value: m.count > 1 ? null : m.sum };
+    }) }).sum(function (d) { return d.value || 0; }).sort(function (a, b) { return b.value - a.value; });
+    window.d3.pack().size([SIZE, SIZE]).padding(function (d) { return d.depth === 0 ? 10 : 3; })(root);
+    svg.setAttribute('viewBox', '-12 -12 1024 1024');
+    svg.appendChild(s('defs', {}, [s('filter', { id: 'pn-glow2', x: '-40%', y: '-40%', width: '180%', height: '180%' }, [s('feGaussianBlur', { stdDeviation: 26 })])]));
+    svg.appendChild(s('circle', { cx: root.x, cy: root.y, r: root.r * 0.95, fill: colorFor(FT, c), opacity: 0.22, filter: 'url(#pn-glow2)' }));
+    svg.appendChild(s('circle', { cx: root.x, cy: root.y, r: root.r, fill: hsl(base[0], base[1], 18, 0.6), stroke: hsl(base[0], Math.max(base[1], 60), 62, 0.7), 'stroke-width': 2.5 }));
+    var labels = [];
+    (root.children || []).forEach(function (mn, i) {
+      var m = mn.data.m, sh = shade(base, mn.data.j, ms.length), on = P.merchant === m.name;
+      var g = s('g', { class: 'pn-bub' + (P.merchant && !on ? ' dim' : ''), tabindex: 0, role: 'button', 'aria-pressed': on ? 'true' : 'false', style: 'animation-delay:' + (120 + i * 25) + 'ms' });
+      g.appendChild(s('title', {}, [m.name + ' · ' + FT.money(m.sum) + ' · ' + m.count + ' harcama']));
+      if (mn.children) {
+        g.appendChild(s('circle', { class: 'sph', cx: mn.x, cy: mn.y, r: mn.r, fill: hsl(sh.h, sh.s, sh.l - 14, 0.55), stroke: hsl(sh.h, sh.s, sh.l + 8, 0.6), 'stroke-width': 1.5 }));
+        mn.children.forEach(function (tn, k) {
+          var tg = s('circle', { cx: tn.x, cy: tn.y, r: tn.r, fill: hsl(sh.h + (k % 2 ? 6 : -6), sh.s, sh.l + 4 + (k % 3) * 3, 0.95) });
+          tg.appendChild(s('title', {}, [m.name + ' · ' + FT.shortDate(tn.data.o.t.d) + ' · ' + FT.money(tn.data.o.t.a)]));
+          g.appendChild(tg);
+        });
+      } else {
+        g.appendChild(s('circle', { class: 'sph', cx: mn.x, cy: mn.y, r: mn.r, fill: hsl(sh.h, sh.s, sh.l, 0.95), stroke: hsl(sh.h, sh.s, sh.l + 14, 0.6), 'stroke-width': 1.5 }));
+      }
+      g.appendChild(s('circle', { class: 'sel', cx: mn.x, cy: mn.y, r: mn.r + 4, fill: 'none', stroke: '#fff', 'stroke-width': 2.5 }));
+      function pick() { P.merchant = on ? null : m.name; rerender(); }
+      g.addEventListener('click', pick);
+      g.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+      svg.appendChild(g);
+      if (mn.r >= 34) labels.push({ mn: mn, m: m, dim: P.merchant && !on });
+    });
+    labels.forEach(function (L) {
+      var mn = L.mn, fs = Math.max(11, Math.min(18, mn.r * 0.17)), max = Math.floor(mn.r * 1.7 / (fs * 0.6));
+      var name = L.m.name.length > max ? L.m.name.slice(0, Math.max(3, max - 1)) + '…' : L.m.name;
+      var amt = shortMoney(L.m.sum), w = Math.max(name.length * fs * 0.6, amt.length * fs * 0.62) + fs * 1.4, h = fs * 2.9;
+      var lg = s('g', { 'pointer-events': 'none', class: L.dim ? 'pn-badge dim' : 'pn-badge' });
+      lg.appendChild(s('rect', { x: mn.x - w / 2, y: mn.y - h / 2, width: w, height: h, rx: fs * 0.7, fill: 'rgba(8,9,16,.78)' }));
+      lg.appendChild(s('text', { x: mn.x, y: mn.y - fs * 0.15, 'text-anchor': 'middle', fill: 'rgba(255,255,255,.9)', 'font-size': fs * 0.85, 'font-family': 'IBM Plex Sans, sans-serif' }, [name]));
+      lg.appendChild(s('text', { x: mn.x, y: mn.y + fs * 1.0, 'text-anchor': 'middle', fill: '#fff', 'font-size': fs, 'font-weight': 700, 'font-family': 'Sora, sans-serif' }, [amt]));
+      svg.appendChild(lg);
+    });
+    return svg;
   }
 
   /* Nested pack: categories > merchants > transactions (d3-hierarchy). */
@@ -123,8 +209,8 @@
       .sort(function (a, b) { return b.value - a.value; });
     window.d3.pack().size([SIZE, SIZE]).padding(function (d) { return d.depth === 0 ? 14 : d.depth === 1 ? 7 : 2; })(root);
 
-    var pad = 8;
-    svg.setAttribute('viewBox', [-pad, -pad, SIZE + pad * 2, SIZE + pad * 2].join(' '));
+    var pad = 8, fullVB = [-pad, -pad, SIZE + pad * 2, SIZE + pad * 2], backVB = null;
+    svg.setAttribute('viewBox', fullVB.join(' '));
     var defs = s('defs', {}, [s('filter', { id: 'pn-glow', x: '-40%', y: '-40%', width: '180%', height: '180%' }, [s('feGaussianBlur', { stdDeviation: 14 })])]);
     svg.appendChild(defs);
 
@@ -160,7 +246,12 @@
         g.appendChild(mg);
       });
 
-      function pick() { P.cat = P.cat === c ? null : c; rerender(); }
+      function pick() {
+        var vb = [cn.x - cn.r - 12, cn.y - cn.r - 12, cn.r * 2 + 24, cn.r * 2 + 24];
+        svg.classList.add('pn-zooming');
+        animateViewBox(svg, fullVB, vb, 420, function () { goIn(c, FT.NONE); });
+      }
+      if (P.backFrom === c) backVB = [cn.x - cn.r - 12, cn.y - cn.r - 12, cn.r * 2 + 24, cn.r * 2 + 24];
       g.addEventListener('click', pick);
       g.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
       svg.appendChild(g);
@@ -194,6 +285,12 @@
       }
       svg.appendChild(lg);
     });
+    if (backVB) {
+      svg.classList.add('no-pop');
+      svg.setAttribute('viewBox', backVB.join(' '));
+      requestAnimationFrame(function () { animateViewBox(svg, backVB, fullVB, 460); });
+    }
+    P.backFrom = null;
     return svg;
   }
 
@@ -212,6 +309,75 @@
   }
 
   function chipLabel(FT, p) { return FT.periodTitle(p).replace(' ekstresi', ''); }
+
+  function renderZoom(FT, root, agg, prev, c, sel, rerender) {
+    var el = FT.el, S = FT.S, NONE = FT.NONE, col = colorFor(FT, c), base = toHsl(col);
+    var ms = merchantsOf(FT, agg, c);
+    if (P.merchant && !ms.some(function (m) { return m.name === P.merchant; })) P.merchant = null;
+    var amount = agg.by[c], share = pct(amount, agg.total);
+    var back = function () { goBack(); };
+
+    root.appendChild(el('div', { class: 'pn-crumb' }, [
+      el('button', { class: 'pn-back', type: 'button', onclick: back, 'aria-label': 'Geri' }, ['← Geri']),
+      el('span', { class: 'muted', text: 'Harcama paneli' }), el('span', { class: 'muted', text: '/' }),
+      el('b', { text: nameFor(FT, c) }),
+      el('span', { class: 'pn-keyhint', text: 'Backspace / Esc ile geri dön' })
+    ]));
+
+    var grid = el('div', { class: 'pn-grid' }), left = el('div', { class: 'pn-left' });
+    var sum = [
+      el('span', { class: 'pn-ico pn-ico-lg', style: 'background:' + col }, [icon(iconOf(c, NONE), 26, '#fff')]),
+      el('div', { class: 'lbl', text: nameFor(FT, c) }),
+      el('div', { class: 'big num', text: FT.money(amount) }),
+      el('div', { class: 'muted', style: 'font-size:13px', text: pctText(share) + ' · ' + agg.cnt[c] + ' harcama · ' + ms.length + ' işyeri' })
+    ];
+    if (prev && prev.by[c] > 0) {
+      var d = pct(amount - prev.by[c], prev.by[c]);
+      sum.push(el('div', { class: 'pn-delta ' + (d > 0 ? 'up' : 'down'), text: (d > 0 ? '▲ ' : '▼ ') + pctText(Math.abs(d)) + ' önceki döneme göre (' + FT.money(prev.by[c]) + ')' }));
+    }
+    left.appendChild(el('section', { class: 'pn-card pn-sum' }, sum));
+
+    var table = el('div', { class: 'pn-table' });
+    ms.forEach(function (m, j) {
+      var sh = shade(base, j, ms.length);
+      table.appendChild(el('button', { class: 'pn-row pn-mrow', type: 'button', 'aria-pressed': P.merchant === m.name ? 'true' : 'false',
+        onclick: function () { P.merchant = P.merchant === m.name ? null : m.name; rerender(); } }, [
+        el('span', { class: 'pn-dot', style: 'background:' + hsl(sh.h, sh.s, sh.l) }),
+        el('span', { class: 'nm', text: m.name }),
+        el('span', { class: 'ct num', text: m.count + '×' }),
+        el('span', { class: 'num', text: FT.money(m.sum) })
+      ]));
+    });
+    left.appendChild(el('section', { class: 'pn-card' }, [el('h2', { text: 'İşyerleri' }), table]));
+    grid.appendChild(left);
+
+    var stage = el('section', { class: 'pn-card pn-stage' }, [
+      el('button', { class: 'pn-back pn-back-float', type: 'button', onclick: back, 'aria-label': 'Geri' }, ['← Geri']),
+      el('div', { class: 'hint hint-r', text: 'İşyerine dokun: listeyi süz' })
+    ]);
+    stage.appendChild(zoomBubbles(FT, agg, c, rerender));
+    grid.appendChild(stage);
+    root.appendChild(grid);
+
+    /* item list */
+    var items = agg.tx.filter(function (o) { return o.c === c && (!P.merchant || FT.labelOf(o.t) === P.merchant); })
+      .sort(function (a, b) { return a.t.d < b.t.d ? 1 : a.t.d > b.t.d ? -1 : b.t.a - a.t.a; });
+    var itemsSum = items.reduce(function (a, o) { return a + o.t.a; }, 0);
+    var list = el('div', { class: 'pn-items' });
+    items.forEach(function (o) {
+      var j = ms.findIndex(function (m) { return m.name === FT.labelOf(o.t); }), sh = shade(base, Math.max(0, j), ms.length);
+      list.appendChild(el('div', { class: 'pn-item' }, [
+        el('span', { class: 'dt num', text: FT.shortDate(o.t.d) }),
+        el('span', { class: 'pn-dot', style: 'background:' + hsl(sh.h, sh.s, sh.l) }),
+        el('span', { class: 'nm' }, [FT.labelOf(o.t), el('small', { text: o.t.r })]),
+        el('span', { class: 'pd muted', text: chipLabel(FT, S.periods[o.pid]) + (o.t.i ? ' · taksit ' + o.t.i[0] + '/' + o.t.i[1] : '') }),
+        el('span', { class: 'num amt', text: FT.money(o.t.a) })
+      ]));
+    });
+    var head = [el('h2', { text: (P.merchant ? P.merchant : nameFor(FT, c)) + ' · ' + items.length + ' harcama · ' + FT.money(itemsSum) })];
+    if (P.merchant) head.push(el('button', { class: 'pn-clear', type: 'button', onclick: function () { P.merchant = null; rerender(); }, text: 'Tümünü göster' }));
+    root.appendChild(el('section', { class: 'pn-card' }, [el('div', { class: 'pn-listhead' }, head), list]));
+  }
 
   function render(main) {
     var FT = window.FT, S = FT.S, el = FT.el, NONE = FT.NONE;
@@ -234,6 +400,8 @@
     if (P.cat && !agg.by[P.cat]) P.cat = null;
 
     var root = el('div', { class: 'pn' });
+    var zoom = zoomFromHash(NONE);
+    if (zoom && !agg.by[zoom]) { zoom = null; history.replaceState(null, '', location.pathname + location.search + '#panel'); }
 
     /* presets + statement chips */
     function preset(key, text) {
@@ -258,6 +426,8 @@
     });
     root.appendChild(chips);
 
+    if (zoom) { renderZoom(FT, root, agg, prev, zoom, sel, rerender); main.appendChild(root); return; }
+
     /* left column + bubbles */
     var grid = el('div', { class: 'pn-grid' });
     var left = el('div', { class: 'pn-left' });
@@ -277,7 +447,7 @@
         var pv = prev.by[c] || 0, cv = agg.by[c];
         arrow = pv === cv ? null : cv > pv ? 'up' : 'down';
       }
-      table.appendChild(el('button', { class: 'pn-row', type: 'button', 'aria-pressed': P.cat === c ? 'true' : 'false', onclick: function () { P.cat = P.cat === c ? null : c; rerender(); } }, [
+      table.appendChild(el('button', { class: 'pn-row', type: 'button', 'aria-pressed': P.cat === c ? 'true' : 'false', onclick: function () { goIn(c, NONE); } }, [
         el('span', { class: 'pn-ico', style: 'background:' + col }, [icon(iconOf(c, NONE), 14, '#fff')]),
         el('span', { class: 'nm', text: nameFor(FT, c) }),
         el('span', { class: 'ct num', text: pctText(pct(agg.by[c], agg.total)) }),
@@ -288,7 +458,7 @@
     left.appendChild(el('section', { class: 'pn-card' }, [el('h2', { text: 'Kategoriler' }), table]));
     grid.appendChild(left);
 
-    var stage = el('section', { class: 'pn-card pn-stage' }, [el('div', { class: 'hint', text: 'Kategori dağılımı' })]);
+    var stage = el('section', { class: 'pn-card pn-stage' }, [el('div', { class: 'hint', text: 'Kategori dağılımı · ayrıntı için baloncuğa dokun' })]);
     stage.appendChild(bubbles(FT, agg, prev, rerender));
     grid.appendChild(stage);
     root.appendChild(grid);
