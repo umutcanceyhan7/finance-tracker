@@ -6,7 +6,7 @@ Tek sayfalık harcama uygulamasını Firebase Hosting'de ücretsiz planda yayın
 ## İşler
 - [x] Firebase projesi (Spark, faturalandırma yok) — `finance-tracker-uc26`, `billingEnabled: false`
 - [x] Web uygulaması kaydı — `1:813626922494:web:ddeb37eb11848294bedcaf`. Yayın GitHub Pages; config `public/firebase-config.js` içinde
-- [ ] Google ile giriş açık, başka sağlayıcı kapalı — kanıt: sağlayıcı listesi
+- [x] Google ile giriş açık, başka sağlayıcı kapalı — API: `[google.com: enabled]`, destek e-postası umutcanceyhan@gmail.com. Yetkili alan adı: umutcanceyhan.com
 - [x] Firestore `(default)`, Native, `europe-west1`
 - [x] `firebase deploy --only firestore:rules` — kurallar yayında. Sayfa GitHub Pages ile yayınlanır (umutcanceyhan.com/finance-tracker)
 - [x] Kural testleri — `npm run test:rules`, 7/7 geçti (4 zorunlu durum + 3 ek)
