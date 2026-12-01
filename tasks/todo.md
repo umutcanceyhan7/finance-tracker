@@ -10,7 +10,7 @@ Tek sayfalık harcama uygulamasını Firebase Hosting'de ücretsiz planda yayın
 - [x] Firestore `(default)`, Native, `europe-west1`
 - [x] `firebase deploy --only firestore:rules` — kurallar yayında. Sayfa GitHub Pages ile yayınlanır (umutcanceyhan.com/finance-tracker)
 - [x] Kural testleri — `npm run test:rules`, 7/7 geçti (4 zorunlu durum + 3 ek)
-- [ ] Umutcan'ın kendi denemesi: giriş + iki PDF — kanıt: ekrandaki sayılar
+- [x] Umutcan'ın kendi denemesi: giriş + iki PDF — Umutcan onayladı, sayılar doğru (2026-12-01). İlk deneme 'Missing or insufficient permissions' verdi: büyük olasılıkla App Check öncesi önbellekteki eski sayfa.
 
 ## Açık sorular
 - [x] App Check kuruldu (reCAPTCHA Enterprise, Firestore için zorunlu). Umutcan onayladı: 2026-12-01.
