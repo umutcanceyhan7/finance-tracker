@@ -98,13 +98,47 @@
     return { h: base[0] + t * 96, s: Math.max(base[1], 62) + (j % 2 ? -10 : 8), l: Math.min(66, Math.max(44, base[2])) + [8, -8, 0][j % 3] };
   }
 
-  /* ---------- zoom navigation: #panel/<category> ---------- */
+  /* ---------- navigation: #panel, #panel/<category>, #panel/<category>/<merchant> ---------- */
   var ZNONE = '_';
-  function zoomFromHash(NONE) { var m = /^#panel\/(.+)$/.exec(location.hash); if (!m) return null; var v = decodeURIComponent(m[1]); return v === ZNONE ? NONE : v; }
-  function goIn(c, NONE) { P.pushed = true; P.merchant = null; location.hash = 'panel/' + encodeURIComponent(c === NONE ? ZNONE : c); window.scrollTo(0, 0); }
+  /* Curves from the animate skill (Emil Kowalski): strong ease-in-out for on-screen morphs, strong ease-out for entries. */
+  var EASE_IN_OUT = 'cubic-bezier(0.77, 0, 0.175, 1)', EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
+  function bezier(x1, y1, x2, y2) {
+    var cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx, cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+    return function (t) {
+      var x = t;
+      for (var i = 0; i < 8; i++) { var fx = ((ax * x + bx) * x + cx) * x - t, dx = (3 * ax * x + 2 * bx) * x + cx; if (Math.abs(fx) < 1e-6 || Math.abs(dx) < 1e-6) break; x -= fx / dx; }
+      return ((ay * x + by) * x + cy) * x;
+    };
+  }
+  var easeInOut = bezier(0.77, 0, 0.175, 1);
+  function enc(c, NONE) { return encodeURIComponent(c === NONE ? ZNONE : c); }
+  function route(NONE) {
+    var m = /^#panel\/([^\/]+)(?:\/(.+))?$/.exec(location.hash);
+    if (!m) return { cat: null, m: null };
+    var c = decodeURIComponent(m[1]);
+    return { cat: c === ZNONE ? NONE : c, m: m[2] ? decodeURIComponent(m[2]) : null };
+  }
+  function zoomFromHash(NONE) { return route(NONE).cat; }
+  function base() { return location.pathname + location.search; }
+  /* push a panel route we own, render synchronously */
+  function pushRoute(hash) { history.pushState({ ft: 1 }, '', base() + hash); window.FT.render(); window.scrollTo(0, 0); }
+  function goIn(c, NONE) { pushRoute('#panel/' + enc(c, NONE)); }
+  /* go up one level; `after` runs once the parent view is rendered */
+  function navBack(after) {
+    var FT = window.FT, r = route(FT.NONE);
+    if (history.state && history.state.ft) {
+      window.addEventListener('hashchange', function once() { window.removeEventListener('hashchange', once); window.scrollTo(0, 0); if (after) after(); });
+      history.back();
+    } else {
+      history.replaceState(null, '', base() + (r.m ? '#panel/' + enc(r.cat, FT.NONE) : '#panel'));
+      FT.render(); window.scrollTo(0, 0); if (after) after();
+    }
+  }
   function goBack() {
-    var FT = window.FT; P.backFrom = FT ? zoomFromHash(FT.NONE) : null; P.merchant = null;
-    if (P.pushed) { P.pushed = false; history.back(); } else location.hash = 'panel';
+    var FT = window.FT, r = route(FT.NONE);
+    if (!r.cat) return;
+    if (r.m) { portalOut(r); return; }
+    P.backFrom = r.cat; navBack();
   }
   function reduced() { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
   function animateViewBox(svg, from, to, ms, done) {
@@ -112,11 +146,61 @@
     var t0 = null;
     function step(t) {
       if (t0 === null) t0 = t;
-      var k = Math.min(1, (t - t0) / ms), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+      var k = Math.min(1, (t - t0) / ms), e = easeInOut(k);
       svg.setAttribute('viewBox', from.map(function (v, i) { return v + (to[i] - v) * e; }).join(' '));
       if (k < 1) requestAnimationFrame(step); else if (done) done();
     }
     requestAnimationFrame(step);
+  }
+
+  /* ---------- portal: the clicked bubble grows to fill the screen, then shrinks back on return ---------- */
+  var busy = false;
+  function overlay(color, cx, cy) {
+    var o = document.createElement('div');
+    o.className = 'pn-portal';
+    o.style.background = 'radial-gradient(circle at ' + cx + 'px ' + cy + 'px, ' + color + ' 0%, ' + mix2(color) + ' 45%, #07080d 100%)';
+    document.body.appendChild(o);
+    return o;
+  }
+  function mix2(color) { return 'color-mix(in srgb, ' + color + ' 35%, #07080d)'; }
+  function farthest(cx, cy) { var w = window.innerWidth, h = window.innerHeight; return Math.ceil(Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy))) + 2; }
+  function circleOf(el) { var b = el.getBoundingClientRect(); return { cx: b.left + b.width / 2, cy: b.top + b.height / 2, r: b.width / 2 }; }
+  function portalIn(fromEl, color, hash) {
+    if (busy) return; busy = true;
+    var c = circleOf(fromEl), R = farthest(c.cx, c.cy), o = overlay(color, c.cx, c.cy);
+    P.portalColor = color;
+    function land() {
+      pushRoute(hash);
+      var out = o.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, easing: EASE_OUT, fill: 'forwards' });
+      out.onfinish = function () { o.remove(); busy = false; };
+    }
+    if (reduced()) {
+      o.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: EASE_OUT, fill: 'forwards' }).onfinish = land;
+      return;
+    }
+    o.animate([
+      { clipPath: 'circle(' + c.r + 'px at ' + c.cx + 'px ' + c.cy + 'px)' },
+      { clipPath: 'circle(' + R + 'px at ' + c.cx + 'px ' + c.cy + 'px)' }
+    ], { duration: 460, easing: EASE_IN_OUT, fill: 'forwards' }).onfinish = land;
+  }
+  function portalOut(r) {
+    if (busy) return; busy = true;
+    var color = P.portalColor || '#6c5cff', w = window.innerWidth, h = window.innerHeight, o = overlay(color, w / 2, h / 2);
+    o.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: EASE_OUT, fill: 'forwards' }).onfinish = function () {
+      navBack(function () {
+        requestAnimationFrame(function () {
+          var g = document.querySelector('.pn-stage [data-m="' + CSS.escape(r.m) + '"] .sph');
+          function done() { o.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: EASE_OUT, fill: 'forwards' }).onfinish = function () { o.remove(); busy = false; }; }
+          if (!g || reduced()) { done(); return; }
+          var c = circleOf(g), R = farthest(c.cx, c.cy);
+          o.style.background = 'radial-gradient(circle at ' + c.cx + 'px ' + c.cy + 'px, ' + color + ' 0%, ' + mix2(color) + ' 45%, #07080d 100%)';
+          o.animate([
+            { clipPath: 'circle(' + R + 'px at ' + c.cx + 'px ' + c.cy + 'px)' },
+            { clipPath: 'circle(' + c.r + 'px at ' + c.cx + 'px ' + c.cy + 'px)' }
+          ], { duration: 420, easing: EASE_IN_OUT, fill: 'forwards' }).onfinish = done;
+        });
+      });
+    };
   }
   document.addEventListener('keydown', function (e) {
     if (!/^#panel\//.test(location.hash) || e.defaultPrevented) return;
@@ -152,7 +236,7 @@
     var labels = [];
     (root.children || []).forEach(function (mn, i) {
       var m = mn.data.m, sh = shade(base, mn.data.j, ms.length), on = P.merchant === m.name;
-      var g = s('g', { class: 'pn-bub' + (P.merchant && !on ? ' dim' : ''), tabindex: 0, role: 'button', 'aria-pressed': on ? 'true' : 'false', style: 'animation-delay:' + (120 + i * 25) + 'ms' });
+      var g = s('g', { class: 'pn-bub', tabindex: 0, role: 'button', 'data-m': m.name, 'aria-label': m.name + ' ayrıntısı', style: 'animation-delay:' + (120 + i * 25) + 'ms' });
       g.appendChild(s('title', {}, [m.name + ' · ' + FT.money(m.sum) + ' · ' + m.count + ' harcama']));
       if (mn.children) {
         g.appendChild(s('circle', { class: 'sph', cx: mn.x, cy: mn.y, r: mn.r, fill: hsl(sh.h, sh.s, sh.l - 14, 0.55), stroke: hsl(sh.h, sh.s, sh.l + 8, 0.6), 'stroke-width': 1.5 }));
@@ -165,7 +249,7 @@
         g.appendChild(s('circle', { class: 'sph', cx: mn.x, cy: mn.y, r: mn.r, fill: hsl(sh.h, sh.s, sh.l, 0.95), stroke: hsl(sh.h, sh.s, sh.l + 14, 0.6), 'stroke-width': 1.5 }));
       }
       g.appendChild(s('circle', { class: 'sel', cx: mn.x, cy: mn.y, r: mn.r + 4, fill: 'none', stroke: '#fff', 'stroke-width': 2.5 }));
-      function pick() { P.merchant = on ? null : m.name; rerender(); }
+      function pick() { portalIn(g.querySelector('.sph'), hsl(sh.h, sh.s, sh.l), '#panel/' + enc(c, FT.NONE) + '/' + encodeURIComponent(m.name)); }
       g.addEventListener('click', pick);
       g.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
       svg.appendChild(g);
@@ -342,7 +426,11 @@
     ms.forEach(function (m, j) {
       var sh = shade(base, j, ms.length);
       table.appendChild(el('button', { class: 'pn-row pn-mrow', type: 'button', 'aria-pressed': P.merchant === m.name ? 'true' : 'false',
-        onclick: function () { P.merchant = P.merchant === m.name ? null : m.name; rerender(); } }, [
+        onclick: function () {
+          var g = document.querySelector('.pn-stage [data-m="' + CSS.escape(m.name) + '"] .sph');
+          var hash = '#panel/' + enc(c, NONE) + '/' + encodeURIComponent(m.name);
+          if (g) portalIn(g, hsl(sh.h, sh.s, sh.l), hash); else pushRoute(hash);
+        } }, [
         el('span', { class: 'pn-dot', style: 'background:' + hsl(sh.h, sh.s, sh.l) }),
         el('span', { class: 'nm', text: m.name }),
         el('span', { class: 'ct num', text: m.count + '×' }),
@@ -354,14 +442,14 @@
 
     var stage = el('section', { class: 'pn-card pn-stage' }, [
       el('button', { class: 'pn-back pn-back-float', type: 'button', onclick: back, 'aria-label': 'Geri' }, ['← Geri']),
-      el('div', { class: 'hint hint-r', text: 'İşyerine dokun: listeyi süz' })
+      el('div', { class: 'hint hint-r', text: 'İşyerine dokun: içine gir' })
     ]);
     stage.appendChild(zoomBubbles(FT, agg, c, rerender));
     grid.appendChild(stage);
     root.appendChild(grid);
 
     /* item list */
-    var items = agg.tx.filter(function (o) { return o.c === c && (!P.merchant || FT.labelOf(o.t) === P.merchant); })
+    var items = agg.tx.filter(function (o) { return o.c === c && true; })
       .sort(function (a, b) { return a.t.d < b.t.d ? 1 : a.t.d > b.t.d ? -1 : b.t.a - a.t.a; });
     var itemsSum = items.reduce(function (a, o) { return a + o.t.a; }, 0);
     var list = el('div', { class: 'pn-items' });
@@ -378,6 +466,91 @@
     var head = [el('h2', { text: (P.merchant ? P.merchant : nameFor(FT, c)) + ' · ' + items.length + ' harcama · ' + FT.money(itemsSum) })];
     if (P.merchant) head.push(el('button', { class: 'pn-clear', type: 'button', onclick: function () { P.merchant = null; rerender(); }, text: 'Tümünü göster' }));
     root.appendChild(el('section', { class: 'pn-card' }, [el('div', { class: 'pn-listhead' }, head), list]));
+  }
+
+  /* Merchant view: big bubble of its transactions on the left, the list on the right. */
+  function renderMerchant(FT, root, agg, c, name, sel) {
+    var el = FT.el, S = FT.S;
+    var ms = merchantsOf(FT, agg, c), j = ms.findIndex(function (m) { return m.name === name; }), m = ms[j];
+    var sh = shade(toHsl(colorFor(FT, c)), j, ms.length), mcol = hsl(sh.h, sh.s, sh.l);
+    P.portalColor = mcol;
+    var pids = sel.filter(function (id) { return m.list.some(function (o) { return o.pid === id; }); });
+    function pcol(pid, k) { var i = pids.indexOf(pid), n = pids.length; return hsl(sh.h + (n > 1 ? (i / (n - 1) - 0.5) * 70 : 0), sh.s, sh.l + 6 + (k % 3) * 3, 0.95); }
+    var items = m.list.slice().sort(function (a, b) { return a.t.d < b.t.d ? 1 : a.t.d > b.t.d ? -1 : b.t.a - a.t.a; });
+    root.classList.add('pn-merchant');
+
+    root.appendChild(el('div', { class: 'pn-crumb' }, [
+      el('button', { class: 'pn-back', type: 'button', onclick: goBack, 'aria-label': 'Geri' }, ['← Geri']),
+      el('span', { class: 'muted', text: 'Harcama paneli' }), el('span', { class: 'muted', text: '/' }),
+      el('span', { class: 'muted', text: nameFor(FT, c) }), el('span', { class: 'muted', text: '/' }),
+      el('b', { text: m.name }),
+      el('span', { class: 'pn-keyhint', text: 'Backspace / Esc ile geri dön' })
+    ]));
+
+    /* big bubble */
+    var svg = s('svg', { role: 'img', 'aria-label': m.name + ' harcamaları', viewBox: '-14 -14 1028 1028' });
+    var hRoot = window.d3.hierarchy({ children: items.map(function (o, i) { return { o: o, i: i, value: o.t.a }; }) })
+      .sum(function (d) { return d.value || 0; }).sort(function (a, b) { return b.value - a.value; });
+    window.d3.pack().size([1000, 1000]).padding(items.length > 1 ? 6 : 60)(hRoot);
+    svg.appendChild(s('defs', {}, [s('filter', { id: 'pn-glow3', x: '-40%', y: '-40%', width: '180%', height: '180%' }, [s('feGaussianBlur', { stdDeviation: 30 })])]));
+    svg.appendChild(s('circle', { cx: 500, cy: 500, r: 480, fill: mcol, opacity: 0.25, filter: 'url(#pn-glow3)' }));
+    svg.appendChild(s('circle', { cx: 500, cy: 500, r: 500, fill: hsl(sh.h, sh.s, 16, 0.7), stroke: hsl(sh.h, sh.s, sh.l + 10, 0.8), 'stroke-width': 3 }));
+    var circles = {};
+    (hRoot.children || []).forEach(function (n, k) {
+      var o = n.data.o, i = n.data.i;
+      var g = s('g', { class: 'pn-tx-b', 'data-i': i, tabindex: 0, role: 'button', 'aria-label': FT.shortDate(o.t.d) + ' ' + FT.money(o.t.a), style: 'animation-delay:' + (60 + k * 18) + 'ms' });
+      g.appendChild(s('title', {}, [FT.shortDate(o.t.d) + ' · ' + FT.money(o.t.a) + ' · ' + chipLabel(FT, S.periods[o.pid])]));
+      g.appendChild(s('circle', { class: 'sph', cx: n.x, cy: n.y, r: n.r, fill: pcol(o.pid, k), stroke: 'rgba(255,255,255,.25)', 'stroke-width': 1.5 }));
+      g.appendChild(s('circle', { class: 'sel', cx: n.x, cy: n.y, r: n.r + 5, fill: 'none', stroke: '#fff', 'stroke-width': 3 }));
+      if (n.r >= 30) {
+        var fs = Math.min(40, n.r * 0.3);
+        g.appendChild(s('text', { x: n.x, y: n.y + (n.r >= 52 ? -fs * 0.1 : fs * 0.35), 'text-anchor': 'middle', fill: '#07080d', 'font-size': fs, 'font-weight': 700, 'font-family': 'Sora, sans-serif' }, [n.r >= 52 ? FT.money(o.t.a).replace(/,00 ₺$/, ' ₺') : shortMoney(o.t.a)]));
+        if (n.r >= 52) g.appendChild(s('text', { x: n.x, y: n.y + fs * 0.95, 'text-anchor': 'middle', fill: 'rgba(7,8,13,.75)', 'font-size': fs * 0.62, 'font-family': 'IBM Plex Sans, sans-serif' }, [FT.shortDate(o.t.d)]));
+      }
+      g.addEventListener('mouseenter', function () { mark(i, true); });
+      g.addEventListener('mouseleave', function () { mark(i, false); });
+      g.addEventListener('click', function () { var row = rows[i]; if (row) { mark(i, true); row.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' }); } });
+      svg.appendChild(g); circles[i] = g;
+    });
+
+    var stage = el('section', { class: 'pn-card pn-stage pn-mstage' }, [el('div', { class: 'hint hint-r', text: 'Her daire bir harcama' })]);
+    stage.appendChild(svg);
+
+    /* right column: summary + list */
+    var sum = m.sum, first = items[items.length - 1].t.d, last = items[0].t.d;
+    var legend = el('div', { class: 'pn-legend' });
+    pids.forEach(function (pid) {
+      var tot = m.list.filter(function (o) { return o.pid === pid; }).reduce(function (a, o) { return a + o.t.a; }, 0);
+      legend.appendChild(el('span', {}, [el('i', { style: 'background:' + pcol(pid, 0) }), chipLabel(FT, S.periods[pid]) + ' · ' + FT.money(tot)]));
+    });
+    var head = el('section', { class: 'pn-card pn-mhead' }, [
+      el('div', { class: 'pn-mtitle' }, [el('span', { class: 'pn-dot pn-dot-lg', style: 'background:' + mcol }), el('h2', { text: m.name })]),
+      el('div', { class: 'big num', text: FT.money(sum) }),
+      el('div', { class: 'muted', style: 'font-size:13px', text: m.count + ' harcama · ortalama ' + FT.money(Math.round(sum / m.count)) + ' · ' + nameFor(FT, c) + ' içinde ' + pctText(pct(sum, agg.by[c])) }),
+      el('div', { class: 'muted', style: 'font-size:13px', text: FT.shortDate(first) + (first !== last ? ' – ' + FT.shortDate(last) : '') }),
+      legend
+    ]);
+    var list = el('div', { class: 'pn-items' }), rows = {};
+    items.forEach(function (o, i) {
+      var row = el('div', { class: 'pn-item pn-mitem', tabindex: 0 }, [
+        el('span', { class: 'dt num', text: FT.shortDate(o.t.d) }),
+        el('span', { class: 'pn-dot', style: 'background:' + pcol(o.pid, 0) }),
+        el('span', { class: 'nm' }, [o.t.r, el('small', { text: chipLabel(FT, S.periods[o.pid]) + (o.t.i ? ' · taksit ' + o.t.i[0] + '/' + o.t.i[1] : '') })]),
+        el('span', { class: 'num amt', text: FT.money(o.t.a) })
+      ]);
+      row.addEventListener('mouseenter', function () { mark(i, true); });
+      row.addEventListener('mouseleave', function () { mark(i, false); });
+      row.addEventListener('focus', function () { mark(i, true); });
+      row.addEventListener('blur', function () { mark(i, false); });
+      list.appendChild(row); rows[i] = row;
+    });
+    function mark(i, on) {
+      Object.keys(rows).forEach(function (k) { rows[k].classList.toggle('hl', on && +k === i); });
+      Object.keys(circles).forEach(function (k) { circles[k].classList.toggle('hl', on && +k === i); });
+      svg.classList.toggle('has-hl', on);
+    }
+    var right = el('div', { class: 'pn-mright' }, [head, el('section', { class: 'pn-card pn-mlist' }, [el('h2', { text: 'Harcamalar' }), list])]);
+    root.appendChild(el('div', { class: 'pn-mgrid' }, [stage, right]));
   }
 
   function render(main) {
@@ -401,8 +574,9 @@
     if (P.cat && !agg.by[P.cat]) P.cat = null;
 
     var root = el('div', { class: 'pn' });
-    var zoom = zoomFromHash(NONE);
-    if (zoom && !agg.by[zoom]) { zoom = null; history.replaceState(null, '', location.pathname + location.search + '#panel'); }
+    var rt = route(NONE), zoom = rt.cat;
+    if (zoom && !agg.by[zoom]) { zoom = null; rt.m = null; history.replaceState(null, '', base() + '#panel'); }
+    if (zoom && rt.m && !merchantsOf(FT, agg, zoom).some(function (m) { return m.name === rt.m; })) { rt.m = null; history.replaceState(null, '', base() + '#panel/' + enc(zoom, NONE)); }
 
     /* presets + statement chips */
     function preset(key, text) {
@@ -427,6 +601,7 @@
     });
     root.appendChild(chips);
 
+    if (zoom && rt.m) { renderMerchant(FT, root, agg, zoom, rt.m, sel); main.appendChild(root); return; }
     if (zoom) { renderZoom(FT, root, agg, prev, zoom, sel, rerender); main.appendChild(root); return; }
 
     /* left column + bubbles */
