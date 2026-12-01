@@ -74,110 +74,125 @@
     return out;
   }
 
-  /* Greedy circle packing: each circle touches an earlier one, as close to the centre as possible. */
-  function pack(items, gap, narrow) {
-    var wx = narrow ? 1.3 : 0.7, wy = narrow ? 0.75 : 1.25;
-    var placed = [];
-    items.forEach(function (it, i) {
-      if (!i) { it.x = 0; it.y = 0; placed.push(it); return; }
-      var best = null, bestScore = Infinity;
-      placed.forEach(function (p) {
-        for (var k = 0; k < 48; k++) {
-          var a = k * Math.PI / 24 + i * 0.37, d = p.r + it.r + gap;
-          var x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d, ok = true;
-          for (var j = 0; j < placed.length; j++) {
-            var q = placed[j], dx = q.x - x, dy = q.y - y;
-            if (Math.sqrt(dx * dx + dy * dy) < q.r + it.r + gap - 0.01) { ok = false; break; }
-          }
-          var score = x * x * wx + y * y * wy;
-          if (ok && score < bestScore) { bestScore = score; best = { x: x, y: y }; }
-        }
-      });
-      it.x = best.x; it.y = best.y; placed.push(it);
-    });
-    return placed;
-  }
-
   function colorFor(FT, c) { return c === FT.NONE ? NONE_COLOR : FT.colorOf(c); }
   function nameFor(FT, c) { return c === FT.NONE ? 'Kategorisiz' : c; }
 
+  /* HSL helpers for merchant shades inside a category */
+  function toHsl(c) {
+    var a = hex(c).map(function (v) { return v / 255; }), r = a[0], g = a[1], b = a[2];
+    var mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, h = 0, s = 0, d = mx - mn;
+    if (d) {
+      s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+      h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      h *= 60;
+    }
+    return [h, s * 100, l * 100];
+  }
+  function hsl(h, s, l, a) {
+    h = ((h % 360) + 360) % 360; s = Math.max(0, Math.min(100, s)); l = Math.max(0, Math.min(100, l));
+    return 'hsla(' + h.toFixed(1) + ',' + s.toFixed(1) + '%,' + l.toFixed(1) + '%,' + (a == null ? 1 : a) + ')';
+  }
+  /* j-th of n merchants: spread hue ±32° around the category hue, step lightness in three bands */
+  function shade(base, j, n) {
+    var t = n > 1 ? j / (n - 1) - 0.5 : 0;
+    return { h: base[0] + t * 64, s: Math.max(base[1], 62) + (j % 2 ? -8 : 6), l: Math.min(68, Math.max(42, base[2])) + [6, -6, 0][j % 3] };
+  }
+
+  /* Nested pack: categories > merchants > transactions (d3-hierarchy). */
   function bubbles(FT, agg, prevAgg, rerender) {
-    var order = agg.order;
-    var svg = s('svg', { role: 'img', 'aria-label': 'Kategori baloncukları' });
-    if (!order.length) return svg;
-    var max = agg.by[order[0]], R = 150, MINR = 30;
-    var items = order.map(function (c) { return { c: c, r: Math.max(MINR, R * Math.sqrt(agg.by[c] / max)) }; });
-    var narrow = window.matchMedia('(max-width: 700px)').matches;
-    pack(items, 12, narrow);
+    var svg = s('svg', { role: 'img', 'aria-label': 'Kategori ve işyeri baloncukları' });
+    if (!agg.order.length || !window.d3 || !window.d3.pack) return svg;
+    var SIZE = 1000, NONE = FT.NONE;
 
-    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    items.forEach(function (b) { minX = Math.min(minX, b.x - b.r); minY = Math.min(minY, b.y - b.r); maxX = Math.max(maxX, b.x + b.r); maxY = Math.max(maxY, b.y + b.r); });
-    var cx = (minX + maxX) / 2, cy = (minY + maxY) / 2, pad = narrow ? 24 : 60;
-    var w = maxX - minX + pad * 2, h = maxY - minY + pad * 2;
-    if (!narrow) w = Math.max(w, h * 1.45);   /* keep a wide stage on desktop */
-    svg.setAttribute('viewBox', [cx - w / 2, cy - h / 2, w, h].join(' '));
-
-    var defs = s('defs', {}, [
-      s('filter', { id: 'pn-glow', x: '-60%', y: '-60%', width: '220%', height: '220%' }, [s('feGaussianBlur', { stdDeviation: 22 })])
-    ]);
-    svg.appendChild(defs);
-
-    /* orbit rings, like the reference */
-    var spread = Math.max(maxX - minX, maxY - minY) / 2;
-    [0.62, 0.86, 1.12].forEach(function (f) {
-      svg.appendChild(s('circle', { cx: cx, cy: cy, r: spread * f, fill: 'none', stroke: 'rgba(255,255,255,.07)', 'stroke-width': 1.2 }));
+    var cats = agg.order.map(function (c) {
+      var byM = {};
+      agg.tx.forEach(function (o) {
+        if (o.c !== c || o.t.a <= 0) return;
+        var name = FT.labelOf(o.t);
+        (byM[name] = byM[name] || []).push(o);
+      });
+      var merchants = Object.keys(byM).map(function (name) {
+        var list = byM[name];
+        return { name: name, kind: 'm', children: list.length > 1 ? list.map(function (o) { return { kind: 't', o: o, value: o.t.a }; }) : null, value: list.length > 1 ? null : list[0].t.a, count: list.length, sum: list.reduce(function (a, o) { return a + o.t.a; }, 0) };
+      }).sort(function (a, b) { return b.sum - a.sum; });
+      return { kind: 'c', c: c, children: merchants };
     });
 
-    items.forEach(function (b, i) {
-      var c = b.c, col = colorFor(FT, c), amount = agg.by[c], share = pct(amount, agg.total);
-      var gid = 'pn-g' + i;
-      defs.appendChild(s('radialGradient', { id: gid, cx: '34%', cy: '28%', r: '78%' }, [
-        s('stop', { offset: '0%', 'stop-color': mix(col, '#ffffff', 0.45) }),
-        s('stop', { offset: '45%', 'stop-color': col }),
-        s('stop', { offset: '100%', 'stop-color': mix(col, '#140a3a', 0.62) })
-      ]));
+    var root = window.d3.hierarchy({ kind: 'root', children: cats })
+      .sum(function (d) { return d.value || 0; })
+      .sort(function (a, b) { return b.value - a.value; });
+    window.d3.pack().size([SIZE, SIZE]).padding(function (d) { return d.depth === 0 ? 14 : d.depth === 1 ? 7 : 2; })(root);
+
+    var pad = 8;
+    svg.setAttribute('viewBox', [-pad, -pad, SIZE + pad * 2, SIZE + pad * 2].join(' '));
+    var defs = s('defs', {}, [s('filter', { id: 'pn-glow', x: '-40%', y: '-40%', width: '180%', height: '180%' }, [s('feGaussianBlur', { stdDeviation: 14 })])]);
+    svg.appendChild(defs);
+
+    /* outer ring, like the reference */
+    svg.appendChild(s('circle', { cx: root.x, cy: root.y, r: root.r, fill: 'rgba(120,110,255,.05)', stroke: 'rgba(255,255,255,.08)', 'stroke-width': 1.5 }));
+
+    var labels = [];
+    root.children.forEach(function (cn, i) {
+      var c = cn.data.c, col = colorFor(FT, c), base = toHsl(col), amount = agg.by[c], share = pct(amount, agg.total);
       var sel = P.cat === c;
-      var g = s('g', { class: 'pn-bub' + (P.cat && !sel ? ' dim' : ''), tabindex: 0, role: 'button', 'aria-pressed': sel ? 'true' : 'false', style: 'animation-delay:' + (i * 45) + 'ms' });
+      var g = s('g', { class: 'pn-bub' + (P.cat && !sel ? ' dim' : ''), tabindex: 0, role: 'button', 'aria-pressed': sel ? 'true' : 'false', style: 'animation-delay:' + (i * 40) + 'ms' });
       g.appendChild(s('title', {}, [nameFor(FT, c) + ' · ' + FT.money(amount) + ' · ' + pctText(share) + ' · ' + agg.cnt[c] + ' harcama']));
-      g.appendChild(s('circle', { cx: b.x, cy: b.y, r: b.r * 0.95, fill: col, opacity: 0.55, filter: 'url(#pn-glow)' }));
-      g.appendChild(s('circle', { class: 'sph', cx: b.x, cy: b.y, r: b.r, fill: 'url(#' + gid + ')' }));
-      g.appendChild(s('circle', { class: 'sel', cx: b.x, cy: b.y, r: b.r + 5, fill: 'none', stroke: '#fff', 'stroke-width': 2 }));
 
-      /* inner dark disc with share ring and icon */
-      var big = b.r >= 70;
-      var ri = big ? b.r * 0.36 : b.r * 0.62;
-      var dcy = big ? b.y - b.r * 0.2 : b.y;
-      g.appendChild(s('circle', { cx: b.x, cy: dcy, r: ri, fill: '#0a0b12', 'fill-opacity': 0.88 }));
-      var rr = ri * 0.8, circ = 2 * Math.PI * rr, light = mix(col, '#ffffff', 0.55);
-      g.appendChild(s('circle', { cx: b.x, cy: dcy, r: rr, fill: 'none', stroke: 'rgba(255,255,255,.13)', 'stroke-width': Math.max(2, ri * 0.1) }));
-      g.appendChild(s('circle', { cx: b.x, cy: dcy, r: rr, fill: 'none', stroke: light, 'stroke-width': Math.max(2, ri * 0.1), 'stroke-linecap': 'round',
-        'stroke-dasharray': (circ * Math.max(share, 0.5) / 100) + ' ' + circ, transform: 'rotate(-90 ' + b.x + ' ' + dcy + ')' }));
-      var isz = ri * 0.82, showPct = ri >= 24;
-      var ic = icon(iconOf(c, FT.NONE), isz, '#fff');
-      ic.setAttribute('x', b.x - isz / 2); ic.setAttribute('y', dcy - isz / 2 - (showPct ? ri * 0.2 : 0));
-      if (showPct) { ic.setAttribute('width', isz * 0.62); ic.setAttribute('height', isz * 0.62); ic.setAttribute('x', b.x - isz * 0.31); ic.setAttribute('y', dcy - isz * 0.5); }
-      g.appendChild(ic);
-      if (showPct) g.appendChild(s('text', { x: b.x, y: dcy + ri * 0.42, 'text-anchor': 'middle', fill: '#fff', 'font-size': ri * 0.3, 'font-weight': 600, 'font-family': 'Sora, sans-serif' }, [pctText(share)]));
+      /* category: glow + tinted glass circle */
+      g.appendChild(s('circle', { cx: cn.x, cy: cn.y, r: cn.r * 0.92, fill: col, opacity: 0.32, filter: 'url(#pn-glow)' }));
+      g.appendChild(s('circle', { class: 'sph', cx: cn.x, cy: cn.y, r: cn.r, fill: hsl(base[0], base[1], 22, 0.55), stroke: hsl(base[0], Math.max(base[1], 60), 62, 0.75), 'stroke-width': 2 }));
+      g.appendChild(s('circle', { class: 'sel', cx: cn.x, cy: cn.y, r: cn.r + 5, fill: 'none', stroke: '#fff', 'stroke-width': 2.5 }));
 
-      /* name and amount below the disc on big bubbles */
-      if (big) {
-        g.appendChild(s('text', { x: b.x, y: b.y + b.r * 0.34, 'text-anchor': 'middle', fill: 'rgba(255,255,255,.88)', 'font-size': Math.min(17, b.r * 0.15), 'font-family': 'IBM Plex Sans, sans-serif' }, [nameFor(FT, c)]));
-        g.appendChild(s('text', { x: b.x, y: b.y + b.r * 0.56, 'text-anchor': 'middle', fill: '#fff', 'font-size': Math.min(24, b.r * 0.2), 'font-weight': 700, 'font-family': 'Sora, sans-serif' }, [shortMoney(amount)]));
-        if (prevAgg) {
-          var pv = prevAgg.by[c] || 0;
-          if (pv > 0) {
-            var d = pct(amount - pv, pv);
-            g.appendChild(s('text', { x: b.x, y: b.y + b.r * 0.72, 'text-anchor': 'middle', fill: d > 0 ? '#ffb3bb' : '#a6f0cf', 'font-size': Math.min(13, b.r * 0.11) }, [(d > 0 ? '▲ ' : '▼ ') + pctText(Math.abs(d))]));
-          }
+      /* merchants: distinct shades of the category hue; transactions: lighter dots */
+      var ms = cn.children || [];
+      ms.forEach(function (mn, j) {
+        var sh = shade(base, j, ms.length);
+        var mg = s('g', {});
+        mg.appendChild(s('title', {}, [mn.data.name + ' · ' + FT.money(mn.data.sum) + ' · ' + mn.data.count + ' harcama · ' + nameFor(FT, c)]));
+        if (mn.children) {
+          mg.appendChild(s('circle', { cx: mn.x, cy: mn.y, r: mn.r, fill: hsl(sh.h, sh.s, sh.l - 14, 0.5), stroke: hsl(sh.h, sh.s, sh.l + 8, 0.55), 'stroke-width': 1 }));
+          mn.children.forEach(function (tn, k) {
+            mg.appendChild(s('circle', { cx: tn.x, cy: tn.y, r: tn.r, fill: hsl(sh.h + (k % 2 ? 6 : -6), sh.s, sh.l + 4 + (k % 3) * 3, 0.95) }));
+          });
+        } else {
+          mg.appendChild(s('circle', { cx: mn.x, cy: mn.y, r: mn.r, fill: hsl(sh.h, sh.s, sh.l, 0.95), stroke: hsl(sh.h, sh.s, sh.l + 14, 0.6), 'stroke-width': 1 }));
         }
-      } else if (b.r >= 44) {
-        g.appendChild(s('text', { x: b.x, y: b.y + b.r * 0.86, 'text-anchor': 'middle', fill: 'rgba(255,255,255,.9)', 'font-size': 11, 'font-family': 'IBM Plex Sans, sans-serif' }, [nameFor(FT, c).slice(0, 12)]));
-      }
+        g.appendChild(mg);
+      });
 
       function pick() { P.cat = P.cat === c ? null : c; rerender(); }
       g.addEventListener('click', pick);
       g.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
       svg.appendChild(g);
+      labels.push({ cn: cn, c: c, col: col, share: share, amount: amount });
+    });
+
+    /* category badges on top of everything: icon + name + share (+ amount when room) */
+    labels.forEach(function (L) {
+      var cn = L.cn, big = cn.r >= 95, mid = cn.r >= 48;
+      var lg = s('g', { class: 'pn-badge' + (P.cat && P.cat !== L.c ? ' dim' : ''), 'pointer-events': 'none' });
+      if (mid) {
+        var name = nameFor(FT, L.c), text = name + ' · ' + pctText(L.share);
+        var fs = big ? 17 : 13, w = Math.min(cn.r * 1.7, text.length * fs * 0.58 + fs * 2.6), h = fs * 2;
+        var by = cn.y - cn.r + h * 0.5 + 6;
+        lg.appendChild(s('rect', { x: cn.x - w / 2, y: by - h / 2, width: w, height: h, rx: h / 2, fill: 'rgba(8,9,16,.86)', stroke: L.col, 'stroke-width': 1.5 }));
+        var ic = icon(iconOf(L.c, FT.NONE), fs * 1.1, L.col);
+        ic.setAttribute('x', cn.x - w / 2 + fs * 0.55); ic.setAttribute('y', by - fs * 0.55);
+        lg.appendChild(ic);
+        lg.appendChild(s('text', { x: cn.x + fs * 0.6, y: by + fs * 0.36, 'text-anchor': 'middle', fill: '#fff', 'font-size': fs, 'font-weight': 600, 'font-family': 'Sora, sans-serif' }, [text]));
+        if (big) {
+          var amt = shortMoney(L.amount), aw = amt.length * 10.5 + 22;
+          lg.appendChild(s('rect', { x: cn.x - aw / 2, y: cn.y + cn.r - 40, width: aw, height: 28, rx: 14, fill: 'rgba(8,9,16,.8)' }));
+          lg.appendChild(s('text', { x: cn.x, y: cn.y + cn.r - 21, 'text-anchor': 'middle', fill: '#fff', 'font-size': 16, 'font-weight': 700, 'font-family': 'Sora, sans-serif' }, [amt]));
+        }
+      } else {
+        var rr = Math.max(11, cn.r * 0.42);
+        lg.appendChild(s('circle', { cx: cn.x, cy: cn.y, r: rr, fill: 'rgba(8,9,16,.86)', stroke: L.col, 'stroke-width': 1.5 }));
+        var ic2 = icon(iconOf(L.c, FT.NONE), rr * 1.1, L.col);
+        ic2.setAttribute('x', cn.x - rr * 0.55); ic2.setAttribute('y', cn.y - rr * 0.55);
+        lg.appendChild(ic2);
+      }
+      svg.appendChild(lg);
     });
     return svg;
   }
@@ -322,9 +337,4 @@
   }
 
   window.FTPanel = { render: render };
-  /* re-pack bubbles when the screen crosses the phone breakpoint */
-  var mq = window.matchMedia('(max-width: 700px)');
-  (mq.addEventListener ? mq.addEventListener.bind(mq, 'change') : mq.addListener.bind(mq))(function () {
-    if (location.hash === '#panel' && window.FT) window.FT.render();
-  });
 })();
