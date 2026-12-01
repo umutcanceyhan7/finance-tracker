@@ -324,6 +324,7 @@
       el('span', { class: 'pn-keyhint', text: 'Backspace / Esc ile geri dön' })
     ]));
 
+    root.classList.add('pn-zoom');
     var grid = el('div', { class: 'pn-grid' }), left = el('div', { class: 'pn-left' });
     var sum = [
       el('span', { class: 'pn-ico pn-ico-lg', style: 'background:' + col }, [icon(iconOf(c, NONE), 26, '#fff')]),

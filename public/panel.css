@@ -132,3 +132,7 @@ body.panel-on .top h1 { color: #f2f3f8; }
   @keyframes pn-zoomin { from { transform: scale(.55); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 }
 @media (max-width: 700px) { .pn-back-float, .pn-stage .hint-r { display: none; } }
+.pn-zoom .pn-grid { align-items: start; }
+.pn-zoom .pn-stage { position: sticky; top: 16px; min-height: 0; }
+.pn-zoom .pn-table { max-height: 420px; overflow-y: auto; scrollbar-width: thin; }
+@media (max-width: 900px) { .pn-zoom .pn-stage { position: static; } }
