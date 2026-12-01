@@ -94,6 +94,6 @@ body.panel-on .top h1 { color: #f2f3f8; }
 /* nested pack stage: fill the column height, centre the chart */
 .pn-grid { align-items: stretch; }
 .pn-stage { display: flex; align-items: center; justify-content: center; min-height: 420px; }
-.pn-stage svg { max-height: 820px; }
+.pn-stage svg { max-height: min(780px, calc(100vh - 150px)); }
 .pn-badge.dim { opacity: .35; }
 @media (max-width: 900px) { .pn-stage { min-height: 0; } }
