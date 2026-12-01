@@ -13,7 +13,7 @@ Tek sayfalık harcama uygulamasını Firebase Hosting'de ücretsiz planda yayın
 - [ ] Umutcan'ın kendi denemesi: giriş + iki PDF — kanıt: ekrandaki sayılar
 
 ## Açık sorular
-- App Check kurulmadı. Umutcan'a sor: kurulsun mu, yoksa sapma olarak mı yazılsın?
+- [x] App Check kuruldu (reCAPTCHA Enterprise, Firestore için zorunlu). Umutcan onayladı: 2026-12-01.
 
 ## Review
 (Kurulumdan sonra doldur: ne yapıldı, kanıtlar, kalan işler.)

@@ -33,6 +33,6 @@ deviations:
 
 notes:
   billing: "No billing account, so there is no budget alarm or spend cap to set."
-  app-check: "NOT set up and NOT yet approved as a deviation. Ask Umutcan before going further."
+  app-check: "On. reCAPTCHA Enterprise score key 6LetQzsuAAAAAE_4Y5odtjMM0zGXdBcHVxNK11vV (domains umutcanceyhan.com, localhost), no billing. Enforced on Firestore. Free tier: 10,000 assessments per month."
   measurement: "No analytics or error tracking set up. Private single-user tool."
   sign-in-limit: "On Spark the Google sign-in itself cannot be closed to other accounts. The lock is in firestore.rules; the page signs other accounts out."

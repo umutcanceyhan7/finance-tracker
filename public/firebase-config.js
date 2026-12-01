@@ -8,3 +8,10 @@ firebase.initializeApp({
   messagingSenderId: '813626922494',
   appId: '1:813626922494:web:ddeb37eb11848294bedcaf'
 });
+
+/* App Check: reCAPTCHA Enterprise (score key for umutcanceyhan.com and localhost).
+   Firestore only accepts requests that carry a valid App Check token. */
+firebase.appCheck().activate(
+  new firebase.appCheck.ReCaptchaEnterpriseProvider('6LetQzsuAAAAAE_4Y5odtjMM0zGXdBcHVxNK11vV'),
+  true
+);
