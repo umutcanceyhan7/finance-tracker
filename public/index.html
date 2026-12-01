@@ -7,6 +7,7 @@
 <title>Harcamalarım</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Sora:wght@500;600;700&display=swap" rel="stylesheet">
+<link href="panel.css?v=2" rel="stylesheet">
 <style>
 /* Layout idea: one narrow ledger column. Period on top, total, category bars, then the day-by-day list. */
 :root {
@@ -131,6 +132,7 @@ button { cursor: pointer; }
     <h1>Harcamalarım</h1>
     <div class="topbtns">
       <button class="btn quiet" id="signout-btn" type="button" hidden>Çıkış</button>
+      <button class="btn" id="panel-btn" type="button" hidden>Panel</button>
       <button class="btn primary" id="upload-btn" type="button" hidden>PDF yükle</button>
     </div>
     <input id="file-input" type="file" accept="application/pdf,.pdf" multiple hidden>
@@ -149,6 +151,7 @@ button { cursor: pointer; }
 <script src="firebase-config.js?v=2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script src="panel.js?v=2"></script>
 <script>
 /* Core logic: shared by the page and the Node test. No DOM access here. */
 var Core = (function () {
@@ -518,9 +521,16 @@ if (typeof module !== 'undefined') module.exports = Core;
     var n = $('notice'); n.replaceChildren();
     if (S.mode === 'error') n.appendChild(el('div', { class: 'notice warn' }, [el('p', { text: 'Kayıtlarına ulaşılamadı. Bağlantını kontrol edip sayfayı yeniden aç.' })]));
   }
+  function isPanel() { return location.hash === '#panel' && !!window.FTPanel; }
   function render() {
     renderNotice();
     var main = $('main'); main.replaceChildren();
+    document.body.classList.remove('panel-on');
+    if (document.documentElement.getAttribute('data-theme') === 'dark' && document.documentElement.hasAttribute('data-panel')) {
+      document.documentElement.removeAttribute('data-theme'); document.documentElement.removeAttribute('data-panel');
+    }
+    $('panel-btn').hidden = S.mode !== 'cloud' || !periodIds().length;
+    $('panel-btn').textContent = isPanel() ? 'Liste' : 'Panel';
     var signedIn = S.mode === 'cloud' || S.mode === 'error';
     $('upload-btn').hidden = S.mode !== 'cloud'; $('signout-btn').hidden = !signedIn;
     $('upload-btn').disabled = S.busy || !S.store;
@@ -540,6 +550,12 @@ if (typeof module !== 'undefined') module.exports = Core;
         el('p', { text: 'Halkbank kredi kartı ekstreni PDF olarak yükle. Aynı ekstreyi iki kez yüklesen de kayıtlar tekrarlanmaz.' }),
         el('button', { class: 'btn primary', type: 'button', disabled: !S.store, onclick: function () { $('file-input').click(); }, text: 'PDF seç' })
       ]));
+      return;
+    }
+    if (isPanel()) {
+      document.body.classList.add('panel-on');
+      if (!document.documentElement.hasAttribute('data-theme')) { document.documentElement.setAttribute('data-theme', 'dark'); document.documentElement.setAttribute('data-panel', ''); }
+      window.FTPanel.render(main);
       return;
     }
     if (!S.cur || !S.periods[S.cur]) S.cur = ids[0];
@@ -623,6 +639,15 @@ if (typeof module !== 'undefined') module.exports = Core;
     });
   }
   $('signout-btn').addEventListener('click', function () { if (window.firebase) window.firebase.auth().signOut(); });
+  $('panel-btn').addEventListener('click', function () {
+    if (isPanel()) history.replaceState(null, '', location.pathname + location.search); else location.hash = 'panel';
+    render(); window.scrollTo(0, 0);
+  });
+  window.addEventListener('hashchange', render);
+
+  /* Read-only view of state and helpers for panel.js */
+  window.FT = { S: S, NONE: NONE, el: el, money: money, shortDate: shortDate, catOf: catOf, labelOf: labelOf, colorOf: colorOf,
+    periodIds: periodIds, periodTitle: periodTitle, periodSub: periodSub, render: function () { render(); } };
 
   (function start() {
     if (!window.firebase || !window.firebase.apps || !window.firebase.apps.length) { S.mode = 'error'; render(); return; }
