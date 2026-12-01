@@ -127,13 +127,15 @@
   function navBack(after) {
     var FT = window.FT, r = route(FT.NONE);
     if (history.state && history.state.ft) {
-      window.addEventListener('hashchange', function once() { window.removeEventListener('hashchange', once); window.scrollTo(0, 0); if (after) after(); });
+      selfNav = true;
+      window.addEventListener('hashchange', function once() { window.removeEventListener('hashchange', once); selfNav = false; window.scrollTo(0, 0); if (after) after(); });
       history.back();
     } else {
       history.replaceState(null, '', base() + (r.m ? '#panel/' + enc(r.cat, FT.NONE) : '#panel'));
       FT.render(); window.scrollTo(0, 0); if (after) after();
     }
   }
+  var selfNav = false, lastRoute = { cat: null, m: null };
   function goBack() {
     var FT = window.FT, r = route(FT.NONE);
     if (!r.cat) return;
@@ -183,25 +185,55 @@
       { clipPath: 'circle(' + R + 'px at ' + c.cx + 'px ' + c.cy + 'px)' }
     ], { duration: 460, easing: EASE_IN_OUT, fill: 'forwards' }).onfinish = land;
   }
+  /* overlay covers the screen; once the category view is drawn, shrink it into the merchant's bubble */
+  function shrinkInto(o, r, color) {
+    requestAnimationFrame(function () {
+      var g = document.querySelector('.pn-stage [data-m="' + CSS.escape(r.m) + '"] .sph');
+      function done() { o.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: EASE_OUT, fill: 'forwards' }).onfinish = function () { o.remove(); busy = false; }; }
+      if (!g || reduced()) { done(); return; }
+      var c = circleOf(g), R = farthest(c.cx, c.cy);
+      o.style.background = 'radial-gradient(circle at ' + c.cx + 'px ' + c.cy + 'px, ' + color + ' 0%, ' + mix2(color) + ' 45%, #07080d 100%)';
+      o.animate([
+        { clipPath: 'circle(' + R + 'px at ' + c.cx + 'px ' + c.cy + 'px)' },
+        { clipPath: 'circle(' + c.r + 'px at ' + c.cx + 'px ' + c.cy + 'px)' }
+      ], { duration: 420, easing: EASE_IN_OUT, fill: 'forwards' }).onfinish = done;
+    });
+  }
   function portalOut(r) {
     if (busy) return; busy = true;
-    var color = P.portalColor || '#6c5cff', w = window.innerWidth, h = window.innerHeight, o = overlay(color, w / 2, h / 2);
+    var color = P.portalColor || '#6c5cff', o = overlay(color, window.innerWidth / 2, window.innerHeight / 2);
     o.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: EASE_OUT, fill: 'forwards' }).onfinish = function () {
-      navBack(function () {
-        requestAnimationFrame(function () {
-          var g = document.querySelector('.pn-stage [data-m="' + CSS.escape(r.m) + '"] .sph');
-          function done() { o.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: EASE_OUT, fill: 'forwards' }).onfinish = function () { o.remove(); busy = false; }; }
-          if (!g || reduced()) { done(); return; }
-          var c = circleOf(g), R = farthest(c.cx, c.cy);
-          o.style.background = 'radial-gradient(circle at ' + c.cx + 'px ' + c.cy + 'px, ' + color + ' 0%, ' + mix2(color) + ' 45%, #07080d 100%)';
-          o.animate([
-            { clipPath: 'circle(' + R + 'px at ' + c.cx + 'px ' + c.cy + 'px)' },
-            { clipPath: 'circle(' + c.r + 'px at ' + c.cx + 'px ' + c.cy + 'px)' }
-          ], { duration: 420, easing: EASE_IN_OUT, fill: 'forwards' }).onfinish = done;
-        });
-      });
+      navBack(function () { shrinkInto(o, r, color); });
     };
   }
+  /* Browser back/forward: same motion as Geri and bubble click.
+     popstate fires before hashchange, so the old view is still on screen here. */
+  window.addEventListener('popstate', function () {
+    if (selfNav || !window.FT || busy) return;
+    var prev = lastRoute, cur = route(window.FT.NONE);
+    if (prev.m && !cur.m && cur.cat === prev.cat) {
+      /* merchant -> category: cover now (no flash of the new view), shrink after render */
+      busy = true;
+      var color = P.portalColor || '#6c5cff', o = overlay(color, window.innerWidth / 2, window.innerHeight / 2);
+      window.addEventListener('hashchange', function once() { window.removeEventListener('hashchange', once); window.scrollTo(0, 0); shrinkInto(o, prev, color); });
+    } else if (prev.cat && !prev.m && !cur.cat) {
+      /* category -> overview: the overview zooms out from this category */
+      P.backFrom = prev.cat;
+    } else if (!prev.m && cur.m && cur.cat === prev.cat && !reduced()) {
+      /* category -> merchant (forward): grow from the bubble while the new view renders beneath */
+      var g = document.querySelector('.pn-stage [data-m="' + CSS.escape(cur.m) + '"]');
+      if (!g) return;
+      busy = true;
+      var col = g.getAttribute('data-col') || '#6c5cff', c = circleOf(g.querySelector('.sph')), R = farthest(c.cx, c.cy), o2 = overlay(col, c.cx, c.cy);
+      o2.animate([
+        { clipPath: 'circle(' + c.r + 'px at ' + c.cx + 'px ' + c.cy + 'px)' },
+        { clipPath: 'circle(' + R + 'px at ' + c.cx + 'px ' + c.cy + 'px)' }
+      ], { duration: 460, easing: EASE_IN_OUT, fill: 'forwards' }).onfinish = function () {
+        window.scrollTo(0, 0);
+        o2.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, easing: EASE_OUT, fill: 'forwards' }).onfinish = function () { o2.remove(); busy = false; };
+      };
+    }
+  });
   document.addEventListener('keydown', function (e) {
     if (!/^#panel\//.test(location.hash) || e.defaultPrevented) return;
     if (e.key !== 'Backspace' && e.key !== 'Escape') return;
@@ -236,7 +268,7 @@
     var labels = [];
     (root.children || []).forEach(function (mn, i) {
       var m = mn.data.m, sh = shade(base, mn.data.j, ms.length), on = P.merchant === m.name;
-      var g = s('g', { class: 'pn-bub', tabindex: 0, role: 'button', 'data-m': m.name, 'aria-label': m.name + ' ayrıntısı', style: 'animation-delay:' + (120 + i * 25) + 'ms' });
+      var g = s('g', { class: 'pn-bub', tabindex: 0, role: 'button', 'data-m': m.name, 'data-col': hsl(sh.h, sh.s, sh.l), 'aria-label': m.name + ' ayrıntısı', style: 'animation-delay:' + (120 + i * 25) + 'ms' });
       g.appendChild(s('title', {}, [m.name + ' · ' + FT.money(m.sum) + ' · ' + m.count + ' harcama']));
       if (mn.children) {
         g.appendChild(s('circle', { class: 'sph', cx: mn.x, cy: mn.y, r: mn.r, fill: hsl(sh.h, sh.s, sh.l - 14, 0.55), stroke: hsl(sh.h, sh.s, sh.l + 8, 0.6), 'stroke-width': 1.5 }));
@@ -555,6 +587,7 @@
 
   function render(main) {
     var FT = window.FT, S = FT.S, el = FT.el, NONE = FT.NONE;
+    lastRoute = route(NONE);
     var ids = FT.periodIds();
     function rerender() { persist(); FT.render(); }
 
