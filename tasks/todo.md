@@ -1,0 +1,19 @@
+# Harcamalarım — Firebase kurulumu
+
+## Amaç
+Tek sayfalık harcama uygulamasını Firebase Hosting'de ücretsiz planda yayınlamak. Sadece umutcanceyhan@gmail.com Google hesabı veri görebilir.
+
+## İşler
+- [x] Firebase projesi (Spark, faturalandırma yok) — `finance-tracker-uc26`, `billingEnabled: false`
+- [x] Web uygulaması kaydı — `1:813626922494:web:ddeb37eb11848294bedcaf`. Yayın GitHub Pages; config `public/firebase-config.js` içinde
+- [ ] Google ile giriş açık, başka sağlayıcı kapalı — kanıt: sağlayıcı listesi
+- [x] Firestore `(default)`, Native, `europe-west1`
+- [x] `firebase deploy --only firestore:rules` — kurallar yayında. Sayfa GitHub Pages ile yayınlanır (umutcanceyhan.com/finance-tracker)
+- [x] Kural testleri — `npm run test:rules`, 7/7 geçti (4 zorunlu durum + 3 ek)
+- [ ] Umutcan'ın kendi denemesi: giriş + iki PDF — kanıt: ekrandaki sayılar
+
+## Açık sorular
+- App Check kurulmadı. Umutcan'a sor: kurulsun mu, yoksa sapma olarak mı yazılsın?
+
+## Review
+(Kurulumdan sonra doldur: ne yapıldı, kanıtlar, kalan işler.)

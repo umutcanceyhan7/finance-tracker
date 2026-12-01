@@ -1,0 +1,38 @@
+# Defaults live in the my-stack skill. Only this project's own choices and approved deviations are here.
+stack-file: 1
+
+project: finance-tracker
+type: webapp
+payment: none
+
+deviations:
+  - area: web
+    default: "Next.js"
+    chosen: "One static HTML page (public/index.html), no build step"
+    for: "the whole app"
+    why: "The app is one screen with no server code. Next.js would need App Hosting, which needs billing."
+    fixed-monthly-fee: false
+    approved-by: umutcan
+    approved-on: 2026-12-01
+  - area: hosting
+    default: "Firebase App Hosting (Blaze)"
+    chosen: "GitHub Pages at umutcanceyhan.com/finance-tracker (deploy on push to main). Firebase project finance-tracker-uc26 on Spark gives Auth + Firestore only, no billing account linked"
+    for: "the whole app"
+    why: "Umutcan wants the project to cost nothing and to live under umutcanceyhan.com. App Hosting requires billing."
+    fixed-monthly-fee: false
+    approved-by: umutcan
+    approved-on: 2026-12-01
+  - area: auth
+    default: "Email/password first"
+    chosen: "Google sign-in only; firestore.rules allow only umutcanceyhan@gmail.com"
+    for: "sign-in"
+    why: "Single-user app. Umutcan asked for Google sign-in limited to his own account."
+    fixed-monthly-fee: false
+    approved-by: umutcan
+    approved-on: 2026-12-01
+
+notes:
+  billing: "No billing account, so there is no budget alarm or spend cap to set."
+  app-check: "NOT set up and NOT yet approved as a deviation. Ask Umutcan before going further."
+  measurement: "No analytics or error tracking set up. Private single-user tool."
+  sign-in-limit: "On Spark the Google sign-in itself cannot be closed to other accounts. The lock is in firestore.rules; the page signs other accounts out."

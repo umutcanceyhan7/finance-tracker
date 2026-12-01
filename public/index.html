@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Harcamalarım</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Sora:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one narrow ledger column. Period on top, total, category bars, then the day-by-day list. */
+:root {
+  --bg: #eef2f0;
+  --surface: #ffffff;
+  --ink: #15201c;
+  --muted: #5b6a64;
+  --line: #d9e0dc;
+  --accent: #0b7a5e;
+  --accent-ink: #ffffff;
+  --warn: #a8460f;
+  --display: "Sora", "IBM Plex Sans", system-ui, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1513; --surface: #171f1c; --ink: #e7eeea; --muted: #94a39c; --line: #28332e;
+    --accent: #46c49f; --accent-ink: #06231a; --warn: #f0a26b; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1513; --surface: #171f1c; --ink: #e7eeea; --muted: #94a39c; --line: #28332e;
+  --accent: #46c49f; --accent-ink: #06231a; --warn: #f0a26b; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 400 16px/1.45 var(--body); -webkit-text-size-adjust: 100%; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wrap { max-width: 640px; margin: 0 auto; padding: 16px 16px 56px; display: flex; flex-direction: column; gap: 16px; }
+.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.topbtns { display: flex; gap: 8px; align-items: center; }
+.top h1 { font: 700 20px/1.2 var(--display); margin: 0; letter-spacing: -0.01em; }
+.btn { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 10px 14px; font-weight: 500; min-height: 44px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.btn.quiet { background: transparent; color: var(--muted); }
+.btn.danger { color: var(--warn); }
+.btn[disabled] { opacity: .55; cursor: default; }
+
+.notice { border: 1px solid var(--line); border-left: 4px solid var(--accent); background: var(--surface); border-radius: 10px; padding: 12px 14px; display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.notice.warn { border-left-color: var(--warn); }
+.notice p { margin: 0; }
+.notice .link { background: none; border: 0; padding: 0; color: var(--accent); font-weight: 600; text-decoration: underline; white-space: nowrap; }
+
+.period { display: flex; align-items: center; gap: 8px; }
+.period .mid { flex: 1; min-width: 0; text-align: center; }
+.period .title { font: 600 17px/1.25 var(--display); }
+.period .sub { color: var(--muted); font-size: 13px; }
+.period .arrow { width: 44px; height: 44px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-size: 18px; line-height: 1; }
+.period .arrow[disabled] { opacity: .35; cursor: default; }
+
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+.total .label { color: var(--muted); font-size: 13px; }
+.total .big { font: 700 34px/1.1 var(--display); letter-spacing: -0.02em; margin: 2px 0 4px; }
+.total .meta { color: var(--muted); font-size: 14px; }
+
+.cats { display: flex; flex-direction: column; gap: 2px; padding: 8px; }
+.cat { display: grid; grid-template-columns: 12px 1fr auto; gap: 4px 10px; align-items: center; width: 100%; text-align: left; background: none; border: 0; border-radius: 10px; padding: 9px 8px; }
+.cat[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.cat .dot { width: 12px; height: 12px; border-radius: 3px; }
+.cat .name { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
+.cat .name small { color: var(--muted); font-weight: 400; }
+.cat .track { grid-column: 2 / 4; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.cat .fill { height: 100%; border-radius: 3px; }
+.hint { color: var(--muted); font-size: 13px; margin: 0; padding: 4px 8px 6px; }
+
+.listhead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.listhead h2 { font: 600 16px/1.3 var(--display); margin: 0; }
+.listhead .link { background: none; border: 0; padding: 4px 0; color: var(--accent); font-weight: 600; }
+.day { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 13px; padding: 14px 4px 6px; }
+.rows { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.row { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid var(--line); padding: 12px 14px; }
+.row:first-child { border-top: 0; }
+.row .label { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
+.row .amt { font-weight: 600; text-align: right; }
+.row .sub { color: var(--muted); font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
+.row .chip { justify-self: end; }
+.chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.chip i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+.tag { display: inline-block; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; font-size: 12px; margin-left: 6px; }
+
+.empty { text-align: center; padding: 28px 18px; display: flex; flex-direction: column; gap: 12px; align-items: center; }
+.empty h2 { font: 600 18px/1.3 var(--display); margin: 0; text-wrap: balance; }
+.empty p { margin: 0; color: var(--muted); max-width: 44ch; }
+.foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; flex-wrap: wrap; }
+
+.veil { position: fixed; inset: 0; background: rgba(8, 14, 12, .5); display: flex; align-items: flex-end; justify-content: center; z-index: 10; }
+.veil[hidden] { display: none; }
+.sheet { background: var(--surface); width: 100%; max-width: 640px; max-height: 88%; overflow: auto; border-radius: 18px 18px 0 0; padding: 18px 16px 22px; display: flex; flex-direction: column; gap: 14px; }
+.sheet h2 { font: 600 18px/1.3 var(--display); margin: 0; overflow-wrap: anywhere; }
+.sheet p { margin: 0; }
+.sheet .muted { color: var(--muted); font-size: 14px; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field label, .field .lab { font-size: 13px; color: var(--muted); }
+.field input { border: 1px solid var(--line); background: var(--bg); border-radius: 10px; padding: 11px 12px; min-height: 44px; width: 100%; }
+.picks { display: flex; flex-wrap: wrap; gap: 8px; }
+.pick { border: 1px solid var(--line); background: var(--bg); border-radius: 999px; padding: 8px 12px; display: inline-flex; align-items: center; gap: 7px; min-height: 40px; }
+.pick i { width: 9px; height: 9px; border-radius: 2px; }
+.pick[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); font-weight: 600; }
+.inline { display: flex; gap: 8px; }
+.inline input { flex: 1; min-width: 0; }
+.actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
+.report { border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.report:first-of-type { border-top: 0; padding-top: 0; }
+.report .file { font-weight: 600; overflow-wrap: anywhere; }
+.report .stats { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.report .stats b { font-variant-numeric: tabular-nums; }
+.report details { color: var(--muted); font-size: 13px; }
+.report summary { cursor: pointer; padding: 6px 0; }
+.report li { margin: 2px 0; }
+.report .err { color: var(--warn); }
+@media (prefers-reduced-motion: no-preference) { .sheet { animation: up .18s ease-out; } @keyframes up { from { transform: translateY(16px); opacity: .6; } to { transform: none; opacity: 1; } } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>Harcamalarım</h1>
+    <div class="topbtns">
+      <button class="btn quiet" id="signout-btn" type="button" hidden>Çıkış</button>
+      <button class="btn primary" id="upload-btn" type="button" hidden>PDF yükle</button>
+    </div>
+    <input id="file-input" type="file" accept="application/pdf,.pdf" multiple hidden>
+  </header>
+  <div id="notice"></div>
+  <main id="main" style="display:flex;flex-direction:column;gap:16px">
+    <section class="card empty"><h2>Yükleniyor…</h2></section>
+  </main>
+</div>
+<div class="veil" id="veil" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script>
+/* Core logic: shared by the page and the Node test. No DOM access here. */
+var Core = (function () {
+  var FOLD = { 'İ': 'I', 'I': 'I', 'ı': 'I', 'i': 'I', 'Ş': 'S', 'ş': 'S', 'Ğ': 'G', 'ğ': 'G', 'Ü': 'U', 'ü': 'U', 'Ö': 'O', 'ö': 'O', 'Ç': 'C', 'ç': 'C', 'Â': 'A', 'â': 'A', 'Î': 'I', 'î': 'I', 'Û': 'U', 'û': 'U' };
+
+  /* Same text always folds to the same key: Turkish letters to ASCII, upper case, single spaces. */
+  function fold(s) {
+    var out = '';
+    s = String(s || '');
+    for (var i = 0; i < s.length; i++) { var c = s[i]; out += FOLD[c] || c; }
+    return out.toUpperCase().replace(/\s+/g, ' ').trim();
+  }
+
+  function cyrb53(str, seed) {
+    var h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;
+    for (var i = 0; i < str.length; i++) {
+      var ch = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0');
+  }
+  /* 106-bit hash, pure JS so every device computes the same value. */
+  function hash(str) { return cyrb53(str, 7) + cyrb53(str, 1301); }
+
+  var CITIES = {};
+  ('ADANA ADIYAMAN AFYONKARAHISAR AFYON AGRI AKSARAY AMASYA ANKARA ANTALYA ARDAHAN ARTVIN AYDIN BALIKESIR BARTIN BATMAN BAYBURT BILECIK BINGOL BITLIS BOLU BURDUR BURSA CANAKKALE CANKIRI CORUM DENIZLI DIYARBAKIR DUZCE EDIRNE ELAZIG ERZINCAN ERZURUM ESKISEHIR GAZIANTEP GIRESUN GUMUSHANE HAKKARI HATAY IGDIR ISPARTA ISTANBUL IZMIR KAHRAMANMARAS KARABUK KARAMAN KARS KASTAMONU KAYSERI KILIS KIRIKKALE KIRKLARELI KIRSEHIR KOCAELI KONYA KUTAHYA MALATYA MANISA MARDIN MERSIN MUGLA MUS NEVSEHIR NIGDE ORDU OSMANIYE RIZE SAKARYA SAMSUN SANLIURFA SIIRT SINOP SIRNAK SIVAS TEKIRDAG TOKAT TRABZON TUNCELI USAK VAN YALOVA YOZGAT ZONGULDAK')
+    .split(' ').forEach(function (c) { CITIES[c] = 1; });
+
+  /* Readable business name from the raw statement text. */
+  function merchantOf(raw) {
+    var s = String(raw || '').replace(/\s+/g, ' ').trim();
+    var bill = s.match(/^\d+\s+abone\s+FT\/(\S+)\s+Ödemesi$/i);
+    if (bill) return 'Fatura ' + bill[1];
+    var cut = s.lastIndexOf('/');
+    if (cut >= 0 && s.slice(cut + 1).trim()) s = s.slice(cut + 1).trim();
+    var parts = s.split(' ');
+    if (parts.length > 1 && CITIES[fold(parts[parts.length - 1])]) parts.pop();
+    return parts.join(' ').trim() || String(raw || '').trim();
+  }
+
+  function isoDate(tr) { var m = tr.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? m[3] + '-' + m[2] + '-' + m[1] : null; }
+
+  var RE_DATE = /^\d{2}\/\d{2}\/\d{4}$/;
+  var RE_AMOUNT = /^(\+\s*)?(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})$/;
+
+  function parseAmount(str) {
+    var m = String(str).trim().match(RE_AMOUNT);
+    if (!m) return null;
+    return { kurus: parseInt(m[2].replace(/,/g, ''), 10) * 100 + parseInt(m[3], 10), credit: !!m[1] };
+  }
+
+  /* pages: [[{s, x, y}]] in the order the PDF lists its text.
+     Returns the statement header and every table row. */
+  function parseHalkbank(pages) {
+    var all = pages.map(function (p) { return p.map(function (t) { return t.s; }).join(' '); }).join(' ').replace(/\s+/g, ' ');
+    if (!/Halk Bankas/i.test(all)) throw new Error('Bu PDF Halkbank ekstresi gibi görünmüyor.');
+    var mCut = all.match(/Hesap Kesim Tarihi\s*:\s*(\d{2}\/\d{2}\/\d{4})/);
+    var mCard = all.match(/Kart Numarası\s*:\s*([\d#]{4}-[\d#]{4}-)\s*([\d#]{4}-[\d#]{4})/);
+    var mPrev = all.match(/Bir Önceki Dönem\s*\((\d{2}\/\d{2}\/\d{4})\)/);
+    if (!mCut) throw new Error('Hesap kesim tarihi bulunamadı.');
+    var out = {
+      bank: 'halkbank',
+      card: mCard ? mCard[1] + mCard[2] : '',
+      cutoff: isoDate(mCut[1]),
+      prev: mPrev ? isoDate(mPrev[1]) : null,
+      rows: []
+    };
+
+    pages.forEach(function (items) {
+      var col = null, row = null, done = false;
+      function close() { if (row && row.amount) out.rows.push(row); row = null; }
+      for (var i = 0; i < items.length && !done; i++) {
+        var t = items[i], s = t.s.trim();
+        if (!s) continue;
+        if (!col) {
+          /* Column edges come from the table header on each page. */
+          if (s === 'TUTAR(TL)') {
+            var H = {};
+            for (var j = Math.max(0, i - 6); j < Math.min(items.length, i + 8); j++) H[items[j].s.trim()] = items[j].x;
+            col = {
+              desc: (H['Açıklama'] != null ? H['Açıklama'] : 181) - 12,
+              amount: t.x - 25,
+              inst: (H['KALAN'] != null ? H['KALAN'] : 467) - 3,
+              pp: (H['ParafPara'] != null ? H['ParafPara'] : 559) - 6
+            };
+          }
+          continue;
+        }
+        if (/^Bir Sonraki/.test(s)) { close(); done = true; break; }
+        if (t.x < col.desc) {
+          if (RE_DATE.test(s)) { close(); row = { date: isoDate(s), desc: [], amount: null, inst: [], pp: null }; }
+          continue;
+        }
+        if (!row) continue;                       /* leftover piece of a row cut by the page edge */
+        if (t.x < col.amount) {
+          if (row.amount) close(); else row.desc.push(s);
+        } else if (t.x < col.inst) {
+          var a = parseAmount(s);
+          if (a && !row.amount) row.amount = a;
+        } else if (t.x < col.pp) {
+          row.inst.push(s);
+        } else {
+          row.pp = s; close();
+        }
+      }
+      close();
+    });
+
+    out.rows = out.rows.map(function (r) {
+      var inst = null, m = r.inst.join('').replace(/\s+/g, '').match(/\/(\d+)-(\d+)\.Taksit/i);
+      if (m) inst = [parseInt(m[2], 10), parseInt(m[1], 10)];
+      return { date: r.date, raw: r.desc.join(' ').replace(/\s+/g, ' ').trim(), amount: r.amount.kurus, credit: r.amount.credit, inst: inst };
+    });
+    return out;
+  }
+
+  /* spend = real purchase. Everything else is left out of the app. */
+  function kindOf(row) {
+    if (row.credit) return 'credit';
+    if (row.amount === 0) return 'zero';
+    if (/(^| )(FAIZ|FAIZI|BSMV|KKDF)( |$|\()/.test(fold(row.raw).replace(/[()]/g, ' ( '))) return 'fee';
+    return 'spend';
+  }
+
+  /* Hash input: bank, card, date, raw text, amount, installment number, and a counter
+     for rows that are identical on the same day (1st, 2nd, ...). */
+  function buildRecords(parsed) {
+    var seen = {}, records = [], skipped = [];
+    parsed.rows.forEach(function (row) {
+      var kind = kindOf(row);
+      if (kind !== 'spend') { skipped.push({ date: row.date, raw: row.raw, amount: row.amount, credit: row.credit, kind: kind }); return; }
+      var base = [parsed.bank, parsed.card, row.date, fold(row.raw), row.amount, row.inst ? row.inst[0] : 0].join('|');
+      seen[base] = (seen[base] || 0) + 1;
+      var rec = { h: hash(base + '|' + seen[base]), d: row.date, r: row.raw, a: row.amount };
+      if (row.inst) rec.i = row.inst;
+      records.push(rec);
+    });
+    return { records: records, skipped: skipped };
+  }
+
+  return { fold: fold, hash: hash, merchantOf: merchantOf, parseHalkbank: parseHalkbank, kindOf: kindOf, buildRecords: buildRecords, parseAmount: parseAmount };
+})();
+if (typeof module !== 'undefined') module.exports = Core;
+
+</script>
+<script>
+(function () {
+  'use strict';
+  var PALETTE = ['#0e8f73', '#d9822b', '#3b76d6', '#b8479e', '#7a6ad8', '#c0443a', '#2aa3b8', '#8a9a2e', '#d6589a', '#6b7f8c'];
+  var DEFAULT_CATS = ['Yeme-İçme', 'Market', 'Ulaşım', 'Fatura', 'Alışveriş', 'Sağlık', 'Sigorta', 'Eğlence', 'Abonelik', 'Diğer'];
+  var MON = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
+  var MONL = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
+  var DAYS = ['Pazar', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi'];
+  var NONE = '\u0000none';
+  var ALLOWED_EMAIL = 'umutcanceyhan@gmail.com';   /* the same address is enforced in firestore.rules */
+
+  var S = { store: null, mode: 'loading', user: null, authMsg: '', meta: { cats: DEFAULT_CATS.slice(), labels: {} }, periods: {}, cur: null, filter: null, hashes: new Set(), busy: false };
+
+  /* ---------- small helpers ---------- */
+  function $(id) { return document.getElementById(id); }
+  function el(tag, attrs, kids) {
+    var n = document.createElement(tag), k;
+    if (attrs) for (k in attrs) {
+      if (attrs[k] == null || attrs[k] === false) continue;
+      if (k === 'class') n.className = attrs[k];
+      else if (k === 'text') n.textContent = attrs[k];
+      else if (k === 'style') n.setAttribute('style', attrs[k]);
+      else if (k.slice(0, 2) === 'on') n.addEventListener(k.slice(2), attrs[k]);
+      else n.setAttribute(k, attrs[k] === true ? '' : attrs[k]);
+    }
+    (kids || []).forEach(function (c) { if (c != null) n.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+    return n;
+  }
+  var NF = new Intl.NumberFormat('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  function money(k) { return NF.format(k / 100) + ' ₺'; }
+  function parts(iso) { var p = iso.split('-'); return { y: +p[0], m: +p[1], d: +p[2] }; }
+  function shortDate(iso) { var p = parts(iso); return p.d + ' ' + MON[p.m - 1]; }
+  function longDate(iso) { var p = parts(iso); return p.d + ' ' + MONL[p.m - 1] + ' ' + DAYS[new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay()]; }
+  function nextDay(iso) { var p = parts(iso), t = new Date(Date.UTC(p.y, p.m - 1, p.d + 1)); return t.toISOString().slice(0, 10); }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function keyOf(raw) { return Core.fold(Core.merchantOf(raw)); }
+  function labelOf(tx) { var L = S.meta.labels[keyOf(tx.r)]; return (L && L.l) || Core.merchantOf(tx.r); }
+  function catOf(tx) { var L = S.meta.labels[keyOf(tx.r)]; return L && L.c && S.meta.cats.indexOf(L.c) >= 0 ? L.c : null; }
+  function colorOf(cat) { var i = S.meta.cats.indexOf(cat); return i < 0 ? 'var(--muted)' : PALETTE[i % PALETTE.length]; }
+
+  /* ---------- storage: account (private to the viewer) or this device ---------- */
+  function withTimeout(p, ms) { return Promise.race([p, new Promise(function (_, rej) { setTimeout(function () { rej(new Error('timeout')); }, ms); })]); }
+  /* Data lives at users/{uid}/docs/{id}. firestore.rules lets only the owner's Google account in. */
+  function fireStore(uid) {
+    var col = window.firebase.firestore().collection('users').doc(uid).collection('docs');
+    var chain = Promise.resolve();
+    function queue(fn) { var p = chain.then(fn, fn); chain = p.catch(function () {}); return p; }
+    return {
+      mode: 'cloud',
+      loadAll: function () { return withTimeout(col.get(), 15000).then(function (q) { return q.docs.map(function (d) { return { id: d.id, data: clone(d.data() || {}) }; }); }); },
+      set: function (id, data) { return queue(function () { return withTimeout(col.doc(id).set(clone(data)), 20000); }); },
+      del: function (id) { return queue(function () { return withTimeout(col.doc(id).delete(), 20000); }); }
+    };
+  }
+  function metaDoc() {
+    return { cats: S.meta.cats, labels: Object.keys(S.meta.labels).map(function (k) { var L = S.meta.labels[k]; return { k: k, l: L.l || '', c: L.c || '' }; }) };
+  }
+  function saveMeta() { return S.store.set('meta', metaDoc()); }
+  function absorb(docs) {
+    S.periods = {}; S.hashes = new Set();
+    docs.forEach(function (d) {
+      if (d.id === 'meta') {
+        if (Array.isArray(d.data.cats) && d.data.cats.length) S.meta.cats = d.data.cats.map(String);
+        S.meta.labels = {};
+        (d.data.labels || []).forEach(function (L) { if (L && L.k) S.meta.labels[L.k] = { l: String(L.l || ''), c: String(L.c || '') }; });
+      } else if (d.id.slice(0, 2) === 'p_' && Array.isArray(d.data.tx)) {
+        S.periods[d.id] = { id: d.id, cutoff: d.data.cutoff, prev: d.data.prev || null, card: d.data.card || '', bank: d.data.bank || '', tx: d.data.tx };
+        d.data.tx.forEach(function (t) { S.hashes.add(t.h); });
+      }
+    });
+  }
+  function periodIds() { return Object.keys(S.periods).sort(function (a, b) { return S.periods[a].cutoff < S.periods[b].cutoff ? 1 : S.periods[a].cutoff > S.periods[b].cutoff ? -1 : (a < b ? -1 : 1); }); }
+
+  /* ---------- PDF import ---------- */
+  async function readPdf(file) {
+    if (!window.pdfjsLib) throw new Error('PDF okuyucu yüklenemedi. Sayfayı yenileyip tekrar dene.');
+    try { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; } catch (e) {}
+    var buf = await file.arrayBuffer();
+    var doc = await window.pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise;
+    var pages = [];
+    for (var p = 1; p <= doc.numPages; p++) {
+      var tc = await (await doc.getPage(p)).getTextContent();
+      pages.push(tc.items.map(function (it) { return { s: it.str, x: it.transform[4], y: it.transform[5] }; }));
+    }
+    return pages;
+  }
+  async function importFile(file) {
+    var rep = { file: file.name, read: 0, added: 0, dup: 0, skipped: [], error: null, period: null };
+    try {
+      var parsed = Core.parseHalkbank(await readPdf(file));
+      var built = Core.buildRecords(parsed);
+      rep.read = built.records.length; rep.skipped = built.skipped;
+      var fresh = built.records.filter(function (r) { return !S.hashes.has(r.h); });
+      rep.dup = built.records.length - fresh.length; rep.added = fresh.length;
+      var id = 'p_' + parsed.cutoff + '_' + (parsed.card.slice(-4).replace(/[^0-9]/g, '') || '0000');
+      rep.period = id;
+      if (fresh.length) {
+        var cur = S.periods[id] || { id: id, cutoff: parsed.cutoff, prev: parsed.prev, card: parsed.card, bank: parsed.bank, tx: [] };
+        var next = { cutoff: cur.cutoff, prev: cur.prev || parsed.prev, card: cur.card, bank: cur.bank, tx: cur.tx.concat(fresh) };
+        await S.store.set(id, next);                     /* save first, then show */
+        S.periods[id] = { id: id, cutoff: next.cutoff, prev: next.prev, card: next.card, bank: next.bank, tx: next.tx };
+        fresh.forEach(function (r) { S.hashes.add(r.h); });
+      }
+    } catch (e) {
+      rep.error = (e && e.message) || 'Dosya okunamadı.';
+      if (/password|Invalid PDF|Missing PDF/i.test(rep.error)) rep.error = 'Bu dosya PDF olarak okunamadı.';
+    }
+    return rep;
+  }
+  async function importFiles(files) {
+    if (S.busy || !files.length || !S.store) return;
+    S.busy = true; var btn = $('upload-btn'); btn.disabled = true; btn.textContent = 'Okunuyor…';
+    var reps = [];
+    for (var i = 0; i < files.length; i++) reps.push(await importFile(files[i]));
+    S.busy = false; btn.disabled = false; btn.textContent = 'PDF yükle';
+    var last = reps.filter(function (r) { return r.added; }).pop();
+    if (last) { S.cur = last.period; S.filter = null; }
+    render(); showReport(reps);
+  }
+
+  /* ---------- sheets ---------- */
+  function openSheet(nodes) { var s = $('sheet'); s.replaceChildren.apply(s, nodes); $('veil').hidden = false; var f = s.querySelector('[data-focus]'); if (f) f.focus(); }
+  function closeSheet() { $('veil').hidden = true; $('sheet').replaceChildren(); }
+  $('veil').addEventListener('click', function (e) { if (e.target === $('veil')) closeSheet(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('veil').hidden) closeSheet(); });
+
+  var KIND = { credit: 'ödeme veya indirim', zero: '0 TL', fee: 'faiz veya vergi' };
+  function showReport(reps) {
+    var nodes = [el('h2', { text: 'Yükleme sonucu' })];
+    reps.forEach(function (r) {
+      var box = el('div', { class: 'report' }, [el('div', { class: 'file', text: r.file })]);
+      if (r.error) box.appendChild(el('p', { class: 'err', text: r.error }));
+      else {
+        box.appendChild(el('div', { class: 'stats' }, [
+          el('span', null, [el('b', { text: String(r.added) }), ' yeni kayıt']),
+          el('span', null, [el('b', { text: String(r.dup) }), ' mükerrer, eklenmedi']),
+          el('span', null, [el('b', { text: String(r.skipped.length) }), ' satır harcama değil'])
+        ]));
+        if (r.skipped.length) {
+          var ul = el('ul');
+          r.skipped.forEach(function (s) { ul.appendChild(el('li', { text: shortDate(s.date) + ' · ' + s.raw + ' · ' + (s.credit ? '+' : '') + money(s.amount) + ' (' + KIND[s.kind] + ')' })); });
+          box.appendChild(el('details', null, [el('summary', { text: 'Harcama sayılmayan satırları göster' }), ul]));
+        }
+      }
+      nodes.push(box);
+    });
+    nodes.push(el('div', { class: 'actions' }, [el('button', { class: 'btn primary', type: 'button', 'data-focus': true, onclick: closeSheet, text: 'Tamam' })]));
+    openSheet(nodes);
+  }
+
+  function showEdit(tx) {
+    var key = keyOf(tx.r), cur = S.meta.labels[key] || { l: '', c: '' }, merchant = Core.merchantOf(tx.r);
+    var chosen = cur.c && S.meta.cats.indexOf(cur.c) >= 0 ? cur.c : '';
+    var count = 0; Object.keys(S.periods).forEach(function (id) { S.periods[id].tx.forEach(function (t) { if (keyOf(t.r) === key) count++; }); });
+    var input = el('input', { id: 'edit-label', type: 'text', value: cur.l || '', placeholder: merchant, maxlength: '60', autocomplete: 'off', 'data-focus': !cur.l });
+    var picks = el('div', { class: 'picks' });
+    function drawPicks() {
+      picks.replaceChildren();
+      [''].concat(S.meta.cats).forEach(function (c) {
+        picks.appendChild(el('button', { class: 'pick', type: 'button', 'aria-pressed': String(chosen === c), onclick: function () { chosen = c; drawPicks(); } },
+          [el('i', { style: 'background:' + (c ? colorOf(c) : 'var(--muted)') }), c || 'Kategorisiz']));
+      });
+    }
+    drawPicks();
+    var newCat = el('input', { id: 'edit-newcat', type: 'text', placeholder: 'Yeni kategori adı', maxlength: '30', autocomplete: 'off' });
+    function addCat() {
+      var name = newCat.value.replace(/\s+/g, ' ').trim(); if (!name) return;
+      var hit = S.meta.cats.filter(function (c) { return Core.fold(c) === Core.fold(name); })[0];
+      if (!hit) { S.meta.cats.push(name); hit = name; }
+      chosen = hit; newCat.value = ''; drawPicks();
+    }
+    newCat.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addCat(); } });
+    var err = el('p', { class: 'err muted', style: 'color:var(--warn)' });
+    var save = el('button', { class: 'btn primary', type: 'button', text: 'Kaydet' });
+    save.addEventListener('click', async function () {
+      if (newCat.value.trim()) addCat();
+      var before = clone(S.meta), label = input.value.replace(/\s+/g, ' ').trim();
+      if (!label && !chosen) delete S.meta.labels[key]; else S.meta.labels[key] = { l: label, c: chosen };
+      save.disabled = true; save.textContent = 'Kaydediliyor…';
+      try { await saveMeta(); closeSheet(); render(); }
+      catch (e) { S.meta = before; save.disabled = false; save.textContent = 'Kaydet'; err.textContent = 'Kaydedilemedi. Bağlantını kontrol edip tekrar dene.'; }
+    });
+    openSheet([
+      el('h2', { text: (cur.l || merchant) }),
+      el('p', { class: 'muted', text: 'Ekstredeki ad: ' + tx.r }),
+      el('div', { class: 'field' }, [el('label', { for: 'edit-label', text: 'Etiket' }), input]),
+      el('div', { class: 'field' }, [el('span', { class: 'lab', text: 'Kategori' }), picks]),
+      el('div', { class: 'field' }, [el('label', { for: 'edit-newcat', text: 'Listede yoksa ekle' }), el('div', { class: 'inline' }, [newCat, el('button', { class: 'btn', type: 'button', onclick: addCat, text: 'Ekle' })])]),
+      el('p', { class: 'muted', text: 'Bu işletmenin ' + count + ' kaydına uygulanır. Yeni yüklenenler de aynı etiketi alır.' }),
+      err,
+      el('div', { class: 'actions' }, [el('button', { class: 'btn quiet', type: 'button', onclick: closeSheet, text: 'Vazgeç' }), save])
+    ]);
+  }
+
+  function showDelete(p) {
+    var err = el('p', { style: 'color:var(--warn)' });
+    var go = el('button', { class: 'btn danger', type: 'button', text: 'Dönemi sil' });
+    go.addEventListener('click', async function () {
+      go.disabled = true;
+      try { await S.store.del(p.id); p.tx.forEach(function (t) { S.hashes.delete(t.h); }); delete S.periods[p.id]; S.cur = null; S.filter = null; closeSheet(); render(); }
+      catch (e) { go.disabled = false; err.textContent = 'Silinemedi. Tekrar dene.'; }
+    });
+    openSheet([
+      el('h2', { text: periodTitle(p) + ' silinsin mi?' }),
+      el('p', { class: 'muted', text: p.tx.length + ' kayıt silinir. Etiketlerin ve kategorilerin kalır. Aynı PDF’i tekrar yüklersen kayıtlar geri gelir.' }),
+      err,
+      el('div', { class: 'actions' }, [el('button', { class: 'btn quiet', type: 'button', 'data-focus': true, onclick: closeSheet, text: 'Vazgeç' }), go])
+    ]);
+  }
+
+  /* ---------- render ---------- */
+  function periodTitle(p) { var c = parts(p.cutoff); return MONL[c.m - 1] + ' ' + c.y + ' ekstresi'; }
+  function periodSub(p) {
+    var range = (p.prev ? shortDate(nextDay(p.prev)) + ' – ' : '') + shortDate(p.cutoff);
+    var bank = p.bank === 'halkbank' ? 'Halkbank' : p.bank;
+    return range + ' · ' + bank + ' ••' + p.card.slice(-4);
+  }
+  function renderNotice() {
+    var n = $('notice'); n.replaceChildren();
+    if (S.mode === 'error') n.appendChild(el('div', { class: 'notice warn' }, [el('p', { text: 'Kayıtlarına ulaşılamadı. Bağlantını kontrol edip sayfayı yeniden aç.' })]));
+  }
+  function render() {
+    renderNotice();
+    var main = $('main'); main.replaceChildren();
+    var signedIn = S.mode === 'cloud' || S.mode === 'error';
+    $('upload-btn').hidden = S.mode !== 'cloud'; $('signout-btn').hidden = !signedIn;
+    $('upload-btn').disabled = S.busy || !S.store;
+    if (S.mode === 'signedout') {
+      var kids = [el('h2', { text: 'Giriş yap' }), el('p', { text: 'Harcamalarını görmek için Google hesabınla giriş yap.' })];
+      if (S.authMsg) kids.push(el('p', { style: 'color:var(--warn)', text: S.authMsg }));
+      kids.push(el('button', { class: 'btn primary', type: 'button', id: 'signin-btn', onclick: signIn, text: 'Google ile giriş yap' }));
+      main.appendChild(el('section', { class: 'card empty' }, kids));
+      return;
+    }
+    var ids = periodIds();
+    if (S.mode === 'loading') { main.appendChild(el('section', { class: 'card empty' }, [el('h2', { text: 'Yükleniyor…' })])); return; }
+    if (S.mode === 'error') { main.appendChild(el('section', { class: 'card empty' }, [el('h2', { text: 'Kayıtlar açılamadı' }), el('p', { text: 'Bağlantını kontrol et, sonra sayfayı yeniden aç.' })])); return; }
+    if (!ids.length) {
+      main.appendChild(el('section', { class: 'card empty' }, [
+        el('h2', { text: 'Henüz kayıt yok' }),
+        el('p', { text: 'Halkbank kredi kartı ekstreni PDF olarak yükle. Aynı ekstreyi iki kez yüklesen de kayıtlar tekrarlanmaz.' }),
+        el('button', { class: 'btn primary', type: 'button', disabled: !S.store, onclick: function () { $('file-input').click(); }, text: 'PDF seç' })
+      ]));
+      return;
+    }
+    if (!S.cur || !S.periods[S.cur]) S.cur = ids[0];
+    var p = S.periods[S.cur], at = ids.indexOf(S.cur);
+
+    main.appendChild(el('nav', { class: 'period', 'aria-label': 'Ekstre dönemi' }, [
+      el('button', { class: 'arrow', type: 'button', 'aria-label': 'Önceki dönem', disabled: at >= ids.length - 1, onclick: function () { S.cur = ids[at + 1]; S.filter = null; render(); }, text: '‹' }),
+      el('div', { class: 'mid' }, [el('div', { class: 'title', text: periodTitle(p) }), el('div', { class: 'sub', text: periodSub(p) })]),
+      el('button', { class: 'arrow', type: 'button', 'aria-label': 'Sonraki dönem', disabled: at <= 0, onclick: function () { S.cur = ids[at - 1]; S.filter = null; render(); }, text: '›' })
+    ]));
+
+    var total = 0, by = {}, cnt = {};
+    p.tx.forEach(function (t) { var c = catOf(t) || NONE; total += t.a; by[c] = (by[c] || 0) + t.a; cnt[c] = (cnt[c] || 0) + 1; });
+    main.appendChild(el('section', { class: 'card total' }, [
+      el('div', { class: 'label', text: 'Toplam harcama' }),
+      el('div', { class: 'big num', text: money(total) }),
+      el('div', { class: 'meta', text: p.tx.length + ' harcama' })
+    ]));
+
+    var order = Object.keys(by).sort(function (a, b) { return by[b] - by[a]; });
+    if (S.filter && order.indexOf(S.filter) < 0) S.filter = null;
+    var max = order.length ? by[order[0]] : 1;
+    var cats = el('section', { class: 'card cats', 'aria-label': 'Kategoriler' });
+    order.forEach(function (c) {
+      var name = c === NONE ? 'Kategorisiz' : c, col = c === NONE ? 'var(--muted)' : colorOf(c);
+      cats.appendChild(el('button', { class: 'cat', type: 'button', 'aria-pressed': String(S.filter === c), onclick: function () { S.filter = S.filter === c ? null : c; render(); } }, [
+        el('span', { class: 'dot', style: 'background:' + col }),
+        el('span', { class: 'name' }, [name + ' ', el('small', { text: cnt[c] + ' kayıt · %' + Math.round(by[c] * 100 / (total || 1)) })]),
+        el('span', { class: 'num', text: money(by[c]) }),
+        el('span', { class: 'track' }, [el('span', { class: 'fill', style: 'display:block;width:' + Math.max(2, Math.round(by[c] * 100 / max)) + '%;background:' + col })])
+      ]));
+    });
+    if (by[NONE]) cats.appendChild(el('p', { class: 'hint', text: 'Kategori vermek için aşağıdaki listeden bir harcamaya dokun.' }));
+    main.appendChild(cats);
+
+    var list = p.tx.map(function (t, i) { return { t: t, i: i }; }).filter(function (o) { return !S.filter || (catOf(o.t) || NONE) === S.filter; });
+    list.sort(function (a, b) { return a.t.d < b.t.d ? 1 : a.t.d > b.t.d ? -1 : b.i - a.i; });
+    var head = el('div', { class: 'listhead' }, [el('h2', { text: S.filter ? (S.filter === NONE ? 'Kategorisiz' : S.filter) + ' harcamaları' : 'Tüm harcamalar' })]);
+    if (S.filter) head.appendChild(el('button', { class: 'link', type: 'button', onclick: function () { S.filter = null; render(); }, text: 'Tümünü göster' }));
+    var sec = el('section', { 'aria-label': 'Harcama listesi' }, [head]);
+    var day = null, rows = null, sums = {};
+    list.forEach(function (o) { sums[o.t.d] = (sums[o.t.d] || 0) + o.t.a; });
+    list.forEach(function (o) {
+      var t = o.t;
+      if (t.d !== day) {
+        day = t.d;
+        sec.appendChild(el('div', { class: 'day' }, [el('span', { text: longDate(t.d) }), el('span', { class: 'num', text: money(sums[t.d]) })]));
+        rows = el('div', { class: 'rows' }); sec.appendChild(rows);
+      }
+      var c = catOf(t), lab = labelOf(t), merchant = Core.merchantOf(t.r);
+      var sub = el('span', { class: 'sub' }, [Core.fold(lab) === Core.fold(merchant) ? t.r : merchant]);
+      if (t.i) sub.appendChild(el('span', { class: 'tag', text: 'Taksit ' + t.i[0] + '/' + t.i[1] }));
+      rows.appendChild(el('button', { class: 'row', type: 'button', onclick: function () { showEdit(t); } }, [
+        el('span', { class: 'label', text: lab }),
+        el('span', { class: 'amt num', text: money(t.a) }),
+        sub,
+        el('span', { class: 'chip' }, [el('i', { style: 'background:' + (c ? colorOf(c) : 'var(--muted)') }), c || 'Kategorisiz'])
+      ]));
+    });
+    main.appendChild(sec);
+
+    main.appendChild(el('div', { class: 'foot' }, [
+      el('span', { text: S.user ? S.user : '' }),
+      el('button', { class: 'btn quiet danger', type: 'button', onclick: function () { showDelete(p); }, text: 'Bu dönemi sil' })
+    ]));
+  }
+
+  /* ---------- start ---------- */
+  $('upload-btn').addEventListener('click', function () { $('file-input').click(); });
+  $('file-input').addEventListener('change', function (e) { var f = Array.prototype.slice.call(e.target.files || []); e.target.value = ''; importFiles(f); });
+
+  function signIn() {
+    var auth = window.firebase.auth(), provider = new window.firebase.auth.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account', login_hint: ALLOWED_EMAIL });
+    S.authMsg = '';
+    auth.signInWithPopup(provider).catch(function (e) {
+      var code = (e && e.code) || '';
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') return auth.signInWithRedirect(provider);
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
+      S.authMsg = 'Giriş yapılamadı. Tekrar dene.'; render();
+    });
+  }
+  $('signout-btn').addEventListener('click', function () { if (window.firebase) window.firebase.auth().signOut(); });
+
+  (function start() {
+    if (!window.firebase || !window.firebase.apps || !window.firebase.apps.length) { S.mode = 'error'; render(); return; }
+    var auth = window.firebase.auth(), turn = 0;
+    auth.onAuthStateChanged(async function (user) {
+      var mine = ++turn;
+      S.store = null; S.periods = {}; S.hashes = new Set(); S.cur = null; S.filter = null; S.user = null; closeSheet();
+      if (!user) { S.mode = 'signedout'; render(); return; }
+      var email = String(user.email || '').toLowerCase();
+      if (email !== ALLOWED_EMAIL || !user.emailVerified) {
+        S.authMsg = 'Bu hesapla giriş yapılamaz: ' + (email || 'bilinmeyen hesap');
+        auth.signOut(); return;
+      }
+      S.authMsg = ''; S.user = email; S.mode = 'loading'; render();
+      var store = fireStore(user.uid);
+      try { var docs = await store.loadAll(); if (mine !== turn) return; absorb(docs); S.store = store; S.mode = 'cloud'; }
+      catch (e) { if (mine !== turn) return; S.mode = 'error'; }
+      render();
+    });
+  })();
+})();
+</script>
+</body>
+</html>
