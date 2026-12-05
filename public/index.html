@@ -189,6 +189,8 @@ var Core = (function () {
     var s = String(raw || '').replace(/\s+/g, ' ').trim();
     var bill = s.match(/^\d+\s+abone\s+FT\/(\S+)\s+Ödemesi$/i);
     if (bill) return 'Fatura ' + bill[1];
+    var openBill = s.match(/^FT\/([^\s.]+)/);            /* same bill as it shows in the open-period download */
+    if (openBill) return 'Fatura ' + openBill[1];
     var cut = s.lastIndexOf('/');
     if (cut >= 0 && s.slice(cut + 1).trim()) s = s.slice(cut + 1).trim();
     var parts = s.split(' ');
@@ -296,7 +298,79 @@ var Core = (function () {
     return { records: records, skipped: skipped };
   }
 
-  return { fold: fold, hash: hash, merchantOf: merchantOf, parseHalkbank: parseHalkbank, kindOf: kindOf, buildRecords: buildRecords, parseAmount: parseAmount };
+  /* ---- "Dönem İçi Bilgiler": the open period, downloaded from Halkbank Mobil between statements.
+     Each download is a full snapshot of every posted row since the last cutoff.
+     These records are provisional. They never enter the statement hash set. ---- */
+  var RE_OPEN_DATE = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/;
+  var RE_OPEN_AMOUNT = /^(-)?\s*(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})\s*TL$/;
+  function pad2(s) { return ('0' + s).slice(-2); }
+
+  function isHalkbankOpen(pages) {
+    return pages.some(function (p) { return p.some(function (t) { return /Dönem İçi Bilgiler/.test(t.s); }); });
+  }
+
+  function parseHalkbankOpen(pages, fileName) {
+    var all = pages.map(function (p) { return p.map(function (t) { return t.s; }).join(' '); }).join(' ').replace(/\s+/g, ' ');
+    if (!/Halk Bankas|Halkbank/i.test(all)) throw new Error('Bu PDF Halkbank dökümü gibi görünmüyor.');
+    var mSince = all.match(/Hesap Kesim Tarihi\s*:\s*(\d{1,2})\.(\d{1,2})\.(\d{4})/);
+    var mCard = all.match(/(\d{4}) ([\d*]{4}) ([\d*]{4}) ([\d*]{4})/);
+    /* Creation time: page header first, file name second. Without it the order of two downloads is unknown. */
+    var mAt = all.match(/(\d{2})\.(\d{2})\.(\d{4}) (\d{2}):(\d{2})(?!\d)/) || String(fileName || '').match(/(\d{2})\.(\d{2})\.(\d{4}) - (\d{2})_(\d{2})/);
+    if (!mSince) throw new Error('Hesap kesim tarihi bulunamadı.');
+    if (!mAt) throw new Error('Dökümün tarih ve saati okunamadı. Eski mi yeni mi bilinemediği için eklenmedi.');
+    var out = {
+      bank: 'halkbank',
+      card: mCard ? [mCard[1], mCard[2], mCard[3], mCard[4]].join('-').replace(/\*/g, '#') : '',   /* same form as the statement */
+      since: mSince[3] + '-' + pad2(mSince[2]) + '-' + pad2(mSince[1]),
+      asOf: mAt[3] + '-' + mAt[2] + '-' + mAt[1] + 'T' + mAt[4] + ':' + mAt[5],
+      rows: []
+    };
+
+    pages.forEach(function (items) {
+      var lines = {}, ys = [];
+      items.forEach(function (t) {
+        var s = t.s.trim(); if (!s) return;
+        var y = Math.round(t.y);
+        if (!lines[y]) { lines[y] = []; ys.push(y); }
+        lines[y].push({ s: s, x: t.x });
+      });
+      ys.sort(function (a, b) { return b - a; }).forEach(function (y) {
+        var line = lines[y].sort(function (a, b) { return a.x - b.x; });
+        var d = line[0].s.match(RE_OPEN_DATE);
+        if (!d || line.length < 3) return;
+        var at = -1, amount = null;
+        for (var i = 1; i < line.length && at < 0; i++) {
+          var m = line[i].s.match(RE_OPEN_AMOUNT);
+          if (m) { at = i; amount = { kurus: parseInt(m[2].replace(/\./g, ''), 10) * 100 + parseInt(m[3], 10), credit: !m[1] }; }
+        }
+        if (at < 2) return;
+        /* Description pieces: business, district, city. The statement prints business and city only. */
+        var desc = line.slice(1, at).map(function (t) { return t.s; });
+        var raw = (desc.length > 1 ? desc[0] + ' ' + desc[desc.length - 1] : desc[0]).replace(/\s+/g, ' ').trim();
+        var inst = null, mi = line.slice(at + 1).map(function (t) { return t.s; }).join(' ').match(/\/\s*(\d+)\s*-\s*(\d+)\.\s*Taksit/i);
+        if (mi) inst = [parseInt(mi[2], 10), parseInt(mi[1], 10)];
+        out.rows.push({ date: d[3] + '-' + pad2(d[2]) + '-' + pad2(d[1]), raw: raw, amount: amount.kurus, credit: amount.credit, inst: inst });
+      });
+    });
+    return out;
+  }
+
+  function buildOpenRecords(parsed) {
+    var seen = {}, records = [], skipped = [];
+    parsed.rows.forEach(function (row) {
+      var kind = kindOf(row);
+      if (kind !== 'spend') { skipped.push({ date: row.date, raw: row.raw, amount: row.amount, credit: row.credit, kind: kind }); return; }
+      var base = ['open', parsed.bank, parsed.card, row.date, fold(row.raw), row.amount, row.inst ? row.inst[0] : 0].join('|');
+      seen[base] = (seen[base] || 0) + 1;
+      var rec = { h: hash(base + '|' + seen[base]), d: row.date, r: row.raw, a: row.amount };
+      if (row.inst) rec.i = row.inst;
+      records.push(rec);
+    });
+    return { records: records, skipped: skipped };
+  }
+
+  return { fold: fold, hash: hash, merchantOf: merchantOf, parseHalkbank: parseHalkbank, kindOf: kindOf, buildRecords: buildRecords, parseAmount: parseAmount,
+    isHalkbankOpen: isHalkbankOpen, parseHalkbankOpen: parseHalkbankOpen, buildOpenRecords: buildOpenRecords };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 
@@ -366,6 +440,9 @@ if (typeof module !== 'undefined') module.exports = Core;
         if (Array.isArray(d.data.cats) && d.data.cats.length) S.meta.cats = d.data.cats.map(String);
         S.meta.labels = {};
         (d.data.labels || []).forEach(function (L) { if (L && L.k) S.meta.labels[L.k] = { l: String(L.l || ''), c: String(L.c || '') }; });
+      } else if (d.id.slice(0, 2) === 'o_' && Array.isArray(d.data.tx)) {
+        /* Open period: provisional rows. Their hashes stay out of S.hashes. */
+        S.periods[d.id] = { id: d.id, open: true, asOf: d.data.asOf || '', cutoff: d.data.cutoff, prev: d.data.prev || null, card: d.data.card || '', bank: d.data.bank || '', tx: d.data.tx };
       } else if (d.id.slice(0, 2) === 'p_' && Array.isArray(d.data.tx)) {
         S.periods[d.id] = { id: d.id, cutoff: d.data.cutoff, prev: d.data.prev || null, card: d.data.card || '', bank: d.data.bank || '', tx: d.data.tx };
         d.data.tx.forEach(function (t) { S.hashes.add(t.h); });
@@ -388,9 +465,11 @@ if (typeof module !== 'undefined') module.exports = Core;
     return pages;
   }
   async function importFile(file) {
-    var rep = { file: file.name, read: 0, added: 0, dup: 0, skipped: [], error: null, period: null };
+    var rep = { file: file.name, read: 0, added: 0, dup: 0, skipped: [], error: null, period: null, open: false, asOf: null, removed: 0, closed: 0 };
     try {
-      var parsed = Core.parseHalkbank(await readPdf(file));
+      var pages = await readPdf(file);
+      if (Core.isHalkbankOpen(pages)) { await importOpen(pages, file, rep); return rep; }
+      var parsed = Core.parseHalkbank(pages);
       var built = Core.buildRecords(parsed);
       rep.read = built.records.length; rep.skipped = built.skipped;
       var fresh = built.records.filter(function (r) { return !S.hashes.has(r.h); });
@@ -404,19 +483,62 @@ if (typeof module !== 'undefined') module.exports = Core;
         S.periods[id] = { id: id, cutoff: next.cutoff, prev: next.prev, card: next.card, bank: next.bank, tx: next.tx };
         fresh.forEach(function (r) { S.hashes.add(r.h); });
       }
+      await closeOpen(parsed, rep);
     } catch (e) {
       rep.error = (e && e.message) || 'Dosya okunamadı.';
       if (/password|Invalid PDF|Missing PDF/i.test(rep.error)) rep.error = 'Bu dosya PDF olarak okunamadı.';
     }
     return rep;
   }
+  function last4(card) { return String(card || '').slice(-4).replace(/[^0-9]/g, '') || '0000'; }
+  function stamp(asOf) { return shortDate(asOf.slice(0, 10)) + ' ' + asOf.slice(11); }
+
+  /* Open-period download. The newest download replaces the stored one, so a repeat changes nothing.
+     An older download, or one for a period that already has its statement, is refused. */
+  async function importOpen(pages, file, rep) {
+    var parsed = Core.parseHalkbankOpen(pages, file.name);
+    var built = Core.buildOpenRecords(parsed);
+    var c4 = last4(parsed.card), id = 'o_' + parsed.since + '_' + c4;
+    rep.open = true; rep.asOf = parsed.asOf; rep.period = id; rep.read = built.records.length; rep.skipped = built.skipped;
+    var done = Object.keys(S.periods).some(function (k) {
+      var p = S.periods[k];
+      return !p.open && last4(p.card) === c4 && p.cutoff > parsed.since && (!p.prev || p.prev <= parsed.since);
+    });
+    if (done) throw new Error('Bu dönemin kesin ekstresi zaten yüklü. Dönem içi döküm eklenmedi.');
+    var cur = S.periods[id];
+    if (cur && cur.asOf > parsed.asOf) throw new Error('Daha yeni bir döküm zaten yüklü (' + stamp(cur.asOf) + '). Bu eski döküm atlandı, kayıtların değişmedi.');
+    var old = {}, now = {};
+    if (cur) cur.tx.forEach(function (t) { old[t.h] = 1; });
+    built.records.forEach(function (r) { now[r.h] = 1; if (old[r.h]) rep.dup++; else rep.added++; });
+    if (cur) cur.tx.forEach(function (t) { if (!now[t.h]) rep.removed++; });
+    if (!built.records.length && !cur) return;
+    if (cur && cur.asOf === parsed.asOf && !rep.added && !rep.removed) return;
+    var next = { open: true, asOf: parsed.asOf, cutoff: parsed.asOf.slice(0, 10), prev: parsed.since, card: parsed.card, bank: parsed.bank, tx: built.records };
+    await S.store.set(id, next);                         /* save first, then show */
+    S.periods[id] = { id: id, open: true, asOf: next.asOf, cutoff: next.cutoff, prev: next.prev, card: next.card, bank: next.bank, tx: next.tx };
+  }
+
+  /* A statement is final. It removes the open period that it covers. */
+  async function closeOpen(parsed, rep) {
+    var c4 = last4(parsed.card);
+    var ids = Object.keys(S.periods).filter(function (k) {
+      var p = S.periods[k];
+      return p.open && last4(p.card) === c4 && p.prev < parsed.cutoff && (!parsed.prev || p.prev >= parsed.prev);
+    });
+    for (var i = 0; i < ids.length; i++) {
+      await S.store.del(ids[i]);
+      rep.closed += S.periods[ids[i]].tx.length;
+      delete S.periods[ids[i]];
+    }
+  }
+
   async function importFiles(files) {
     if (S.busy || !files.length || !S.store) return;
     S.busy = true; var btn = $('upload-btn'); btn.disabled = true; btn.textContent = 'Okunuyor…';
     var reps = [];
     for (var i = 0; i < files.length; i++) reps.push(await importFile(files[i]));
     S.busy = false; btn.disabled = false; btn.textContent = 'PDF yükle';
-    var last = reps.filter(function (r) { return r.added; }).pop();
+    var last = reps.filter(function (r) { return r.added && S.periods[r.period]; }).pop();
     if (last) { S.cur = last.period; S.filter = null; }
     render(); showReport(reps);
   }
@@ -439,6 +561,9 @@ if (typeof module !== 'undefined') module.exports = Core;
           el('span', null, [el('b', { text: String(r.dup) }), ' mükerrer, eklenmedi']),
           el('span', null, [el('b', { text: String(r.skipped.length) }), ' satır harcama değil'])
         ]));
+        if (r.open) box.appendChild(el('p', { class: 'muted', text: 'Dönem içi döküm · ' + stamp(r.asOf) + ' · kesin değil, ekstre gelince yerini ekstre alır.' }));
+        if (r.removed) box.appendChild(el('p', { class: 'muted', text: r.removed + ' kayıt yeni dökümde yok, silindi.' }));
+        if (r.closed) box.appendChild(el('p', { class: 'muted', text: 'Dönem içi ' + r.closed + ' kayıt silindi. Yerini bu kesin ekstre aldı.' }));
         if (r.skipped.length) {
           var ul = el('ul');
           r.skipped.forEach(function (s) { ul.appendChild(el('li', { text: shortDate(s.date) + ' · ' + s.raw + ' · ' + (s.credit ? '+' : '') + money(s.amount) + ' (' + KIND[s.kind] + ')' })); });
@@ -512,10 +637,11 @@ if (typeof module !== 'undefined') module.exports = Core;
   }
 
   /* ---------- render ---------- */
-  function periodTitle(p) { var c = parts(p.cutoff); return MONL[c.m - 1] + ' ' + c.y + ' ekstresi'; }
+  function periodTitle(p) { if (p.open) return 'Dönem içi'; var c = parts(p.cutoff); return MONL[c.m - 1] + ' ' + c.y + ' ekstresi'; }
   function periodSub(p) {
     var range = (p.prev ? shortDate(nextDay(p.prev)) + ' – ' : '') + shortDate(p.cutoff);
     var bank = p.bank === 'halkbank' ? 'Halkbank' : p.bank;
+    if (p.open) return range + ' · kesin değil · ' + stamp(p.asOf) + ' dökümü · ' + bank + ' ••' + p.card.slice(-4);
     return range + ' · ' + bank + ' ••' + p.card.slice(-4);
   }
   function renderNotice() {
